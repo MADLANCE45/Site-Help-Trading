@@ -33,11 +33,11 @@ export const Leaderboard = () => {
       
       // ⏱️ TIMEOUT CONTROLLER: Abort fetch if server takes more than 4 seconds
       const controller = new AbortController();
-      const timeoutId = setTimeout(() => controller.abort(), 4000);
+      const timeoutId = setTimeout(() => controller.abort(), 15000);
 
       try {
     // 1. Definisci la base (Così se sei in locale usa VITE_API_URL, se sei online usa Railway)
-          const API_URL = import.meta.env.VITE_API_URL || 'https://help-trading-production.up.railway.app';
+          const API_URL = import.meta.env.VITE_API_URL || 'https://meme-saver-api.onrender.com';
     
     // 2. Componi l'URL usando la variabile
            const response = await fetch(`${API_URL}/api/leaderboard?timeframe=${timeframe}`, {
