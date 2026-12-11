@@ -38,11 +38,10 @@ export const AppLayout = ({ children }) => {
     let isMounted = true;
     const checkNetwork = async () => {
       const startTime = Date.now();
-      const API_URL = import.meta.env.VITE_API_URL || 'https://help-trading-production.up.railway.app';
-      
+      const API_URL = import.meta.env.VITE_API_URL || 'https://meme-saver-api.onrender.com';
       try {
         const controller = new AbortController();
-        const timeoutId = setTimeout(() => controller.abort(), 5000);
+        const timeoutId = setTimeout(() => controller.abort(), 15000);
         
         const res = await fetch(`${API_URL}/api/health`, { signal: controller.signal });
         clearTimeout(timeoutId);
