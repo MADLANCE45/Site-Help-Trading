@@ -1,12 +1,45 @@
-@import '@solana/wallet-adapter-react-ui/styles.css';
 @import "tailwindcss";
+@import "@solana/wallet-adapter-react-ui/styles.css";
 
-body {
-  background-color: #050505 !important;
-  color: #ededed;
-  font-family: 'Inter', system-ui, sans-serif;
-  margin: 0;
-  -webkit-font-smoothing: antialiased;
+/* Configurazione font nativa per Tailwind v4 */
+@theme {
+  --font-sans: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+}
+
+@layer base {
+  html {
+    background-color: #0D1017;
+    color: #E2E8F0;
+    font-family: var(--font-sans);
+    scroll-behavior: smooth;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+    text-rendering: optimizeLegibility;
+    font-feature-settings: "cv02", "cv03", "cv04", "cv11";
+  }
+
+  body {
+    background-color: #0D1017;
+    color: #E2E8F0;
+    margin: 0;
+  }
+
+  code,
+  pre,
+  kbd,
+  samp {
+    font-family: var(--font-mono);
+  }
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Override pulito per i pulsanti Solana Wallet Adapter */
+.wallet-adapter-button {
+  font-family: var(--font-sans) !important;
 }
 
 /* Fix per il menu del wallet in basso */
@@ -17,10 +50,34 @@ body {
   transform: translateY(0) !important;
   z-index: 50 !important;
 }
-/* Animazione per far scorrere lo screenshot su e giù da solo */
+
+/* Scrollbar sottile coerente con dark slate */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+::-webkit-scrollbar-track {
+  background: #0B0E14;
+}
+
+::-webkit-scrollbar-thumb {
+  background: #232A3B;
+  border-radius: 3px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: #334155;
+}
+
+/* Animazione per lo scorrimento verticale degli screenshot */
 @keyframes pan-image {
-  0%, 100% { transform: translateY(0); }
-  50% { transform: translateY(-40%); } /* Modifica questo -40% se l'immagine è molto lunga */
+  0%, 100% {
+    transform: translateY(0);
+  }
+  50% {
+    transform: translateY(-40%);
+  }
 }
 
 .animate-pan-image {

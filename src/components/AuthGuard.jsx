@@ -4,6 +4,18 @@ import { WalletMultiButton } from '@solana/wallet-adapter-react-ui';
 import fpPromise from '@fingerprintjs/fingerprintjs';
 import { supabase } from '../supabase';
 
+const LockIcon = () => (
+  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.5} className="w-6 h-6 text-zinc-300">
+    <path strokeLinecap="round" strokeLinejoin="round" d="M16.5 10.5V6.75a4.5 4.5 0 1 0-9 0v3.75m-.75 11.25h10.5a2.25 2.25 0 0 0 2.25-2.25v-6.75a2.25 2.25 0 0 0-2.25-2.25H6.75a2.25 2.25 0 0 0-2.25 2.25v6.75a2.25 2.25 0 0 0 2.25 2.25Z" />
+  </svg>
+);
+
+const KeyIcon = () => (
+  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.5} className="w-6 h-6 text-[#22a565]">
+    <path strokeLinecap="round" strokeLinejoin="round" d="M15.75 5.25a3 3 0 0 1 3 3m3 0a6 6 0 0 1-7.029 5.912c-.563-.097-1.159.026-1.563.43L10.5 17.25H8.25v2.25H6v2.25H2.25v-2.818c0-.597.237-1.17.659-1.591l6.499-6.499c.404-.404.527-1 .43-1.563A6 6 0 1 1 21.75 8.25Z" />
+  </svg>
+);
+
 export const AuthGuard = ({ children }) => {
   const { publicKey, signMessage, connected } = useWallet();
   const [isAuthenticated, setIsAuthenticated] = useState(false);
@@ -11,9 +23,7 @@ export const AuthGuard = ({ children }) => {
   const [error, setError] = useState('');
 
   useEffect(() => {
-    if (!connected) {
-      setIsAuthenticated(false);
-    }
+    if (!connected) setIsAuthenticated(false);
   }, [connected]);
 
   const handleSignAndLogin = async () => {
@@ -25,53 +35,45 @@ export const AuthGuard = ({ children }) => {
         throw new Error('Your wallet does not support message signing.');
       }
 
-      // 1. Ask Wallet to sign the message
-      const message = new TextEncoder().encode("Log in to Meme Saver. No fees will be charged. Verify wallet ownership to receive 5 free scans.");
+      const message = new TextEncoder().encode(
+        'Log in to Meme Saver. No fees will be charged. Verify wallet ownership to access the Control Room.'
+      );
       await signMessage(message);
 
-      // 2. Generate invisible Device Fingerprint
       const fp = await fpPromise.load();
       const result = await fp.get();
       const deviceId = result.visitorId;
-
       const walletAddress = publicKey.toString();
-      
-      // 3. Check if this Device ID has already created multiple free accounts
-      const { data: existingDevices, error: deviceError } = await supabase
+
+      const { data: existingDevices } = await supabase
         .from('users')
         .select('wallet_address')
         .eq('device_id', deviceId)
         .neq('wallet_address', walletAddress);
 
-      // Block if the same computer tries to use more than 2 wallets
       if (existingDevices && existingDevices.length >= 2) {
         throw new Error('Device limit reached. Free tier abuse detected. Please upgrade to PRO.');
       }
 
-      // 4. Check if user exists in Supabase
-      const { data: user, error: fetchError } = await supabase
+      const { data: user } = await supabase
         .from('users')
         .select('*')
         .eq('wallet_address', walletAddress)
-        .single();
+        .maybeSingle();
 
-      // 5. If user DOES NOT exist, create them with their Device ID
       if (!user) {
-        const { error: insertError } = await supabase
-          .from('users')
-          .insert([{ 
+        const { error: insertError } = await supabase.from('users').insert([
+          {
             wallet_address: walletAddress,
             scans_remaining: 5,
             plan_type: 'free',
-            device_id: deviceId // Make sure to add this column in your Supabase table!
-          }]);
-
+            device_id: deviceId,
+          },
+        ]);
         if (insertError) throw insertError;
       }
 
-      // 6. Authentication successful
       setIsAuthenticated(true);
-
     } catch (err) {
       console.error(err);
       setError(err.message || 'Signature rejected or connection error. Please try again.');
@@ -80,76 +82,63 @@ export const AuthGuard = ({ children }) => {
     }
   };
 
-  // CASE A: Wallet is not connected
   if (!connected) {
     return (
-      <div className="flex h-screen bg-[#020202] items-center justify-center p-4 selection:bg-emerald-500/30">
-        <div className="bg-[#0a0a0a] border border-white/5 p-8 md:p-10 rounded-3xl max-w-md w-full text-center shadow-2xl relative overflow-hidden ring-1 ring-white/5">
-          <div className="w-16 h-16 bg-[#111] rounded-2xl flex items-center justify-center mx-auto mb-6 border border-[#222] shadow-inner">
-            <span className="text-3xl">🔒</span>
+      <div className="flex h-screen bg-[#090a0d] items-center justify-center p-4">
+        <div className="bg-[#0f1115] border border-[#1f232c] p-8 rounded max-w-md w-full text-center">
+          <div className="w-12 h-12 bg-[#0c0e12] rounded border border-[#1f232c] flex items-center justify-center mx-auto mb-5">
+            <LockIcon />
           </div>
-          <h2 className="text-2xl font-black text-white mb-2 tracking-tight">Restricted Access</h2>
-          <p className="text-gray-400 text-sm mb-8 leading-relaxed font-light">
-            Connect your Solana wallet to access the Meme Saver terminal. No funds will be requested.
+          <h2 className="text-xl font-semibold text-zinc-100 mb-2 tracking-tight">Restricted Access</h2>
+          <p className="text-zinc-400 text-xs mb-6 leading-relaxed">
+            Connect your Solana wallet to access the Control Room. No funds or transactions will be requested.
           </p>
           <div className="flex justify-center">
-             <WalletMultiButton className="!w-full !justify-center !bg-[#111] hover:!bg-[#1a1a1a] !text-white !border !border-[#333] !h-12 !rounded-xl !text-sm !font-bold transition-all shadow-lg" />
+            <WalletMultiButton className="!w-full !justify-center !bg-[#161a22] hover:!bg-[#1e232e] !text-zinc-100 !border !border-[#2a303c] !h-11 !rounded-sm !text-xs !font-mono !uppercase !tracking-wider" />
           </div>
         </div>
       </div>
     );
   }
 
-  // CASE B: Wallet connected, but signature not verified
   if (connected && !isAuthenticated) {
     return (
-      <div className="flex h-screen bg-[#020202] items-center justify-center p-4 selection:bg-emerald-500/30">
-        <div className="bg-[#0a0a0a] border border-white/5 p-8 md:p-10 rounded-3xl max-w-md w-full text-center shadow-2xl relative overflow-hidden ring-1 ring-white/5">
-          
-          <div className="absolute top-0 left-0 w-full h-1 bg-gradient-to-r from-emerald-500 to-cyan-500"></div>
-          
-          <div className="w-16 h-16 bg-emerald-500/10 rounded-2xl flex items-center justify-center mx-auto mb-6 border border-emerald-500/20 shadow-[0_0_20px_rgba(16,185,129,0.15)]">
-            <span className="text-3xl">✍️</span>
+      <div className="flex h-screen bg-[#090a0d] items-center justify-center p-4">
+        <div className="bg-[#0f1115] border border-[#1f232c] p-8 rounded max-w-md w-full text-center">
+          <div className="w-12 h-12 bg-[#22a565]/10 rounded border border-[#22a565]/30 flex items-center justify-center mx-auto mb-5">
+            <KeyIcon />
           </div>
-          
-          <h2 className="text-2xl font-black text-white mb-2 tracking-tight">Identity Verification</h2>
-          <p className="text-gray-400 text-sm mb-6 leading-relaxed font-light">
-            Sign a message with your wallet to activate your <strong>5 free scans</strong> and unlock the Control Room.
+          <h2 className="text-xl font-semibold text-zinc-100 mb-2 tracking-tight">Identity Verification</h2>
+          <p className="text-zinc-400 text-xs mb-6 leading-relaxed">
+            Sign an off-chain message to verify wallet ownership and unlock your Control Room.
           </p>
 
-          {/* PREMIUM ERROR BOX */}
           {error && (
-            <div className="mb-6 p-4 bg-rose-500/5 border border-rose-500/20 rounded-xl flex items-start gap-3 text-left">
-              <span className="text-rose-500 text-lg mt-0.5">⚠️</span>
-              <div>
-                <strong className="text-rose-400 text-sm block mb-0.5 font-bold">Authentication Failed</strong>
-                <span className="text-gray-400 text-xs">{error}</span>
+            <div className="mb-5 p-3 bg-[#d64545]/10 border border-[#d64545]/30 rounded-sm text-left">
+              <div className="text-[#d64545] text-[11px] font-mono uppercase font-semibold">
+                Authentication Failed
               </div>
+              <div className="text-zinc-300 text-xs mt-0.5">{error}</div>
             </div>
           )}
 
-          <button 
+          <button
+            type="button"
             onClick={handleSignAndLogin}
             disabled={isSigning}
-            className={`w-full px-6 py-4 bg-white text-black font-black text-sm rounded-xl transition-all shadow-[0_0_20px_rgba(255,255,255,0.1)] flex items-center justify-center gap-2 ${isSigning ? 'opacity-50 cursor-not-allowed' : 'hover:bg-gray-200 hover:-translate-y-0.5'}`}
+            className="w-full px-5 py-3 bg-zinc-100 hover:bg-white text-[#090a0d] font-semibold text-xs uppercase tracking-wider rounded-sm transition-colors disabled:opacity-50"
           >
-            {isSigning ? (
-              <>
-                <div className="w-4 h-4 border-2 border-black border-t-transparent rounded-full animate-spin"></div>
-                Awaiting Wallet...
-              </>
-            ) : 'Sign & Unlock'}
+            {isSigning ? 'Awaiting Wallet Signature...' : 'Sign & Unlock'}
           </button>
-          
-          <div className="mt-8 pt-6 border-t border-white/5 flex justify-center">
-            <WalletMultiButton className="!w-full !justify-center !bg-[#111] hover:!bg-[#1a1a1a] !h-10 !rounded-lg !text-xs !font-bold transition-colors border border-[#333] !text-gray-400 hover:!text-white" />
+
+          <div className="mt-5 pt-5 border-t border-[#1f232c] flex justify-center">
+            <WalletMultiButton className="!w-full !justify-center !bg-[#0c0e12] hover:!bg-[#161a22] !h-10 !rounded-sm !text-xs !font-mono !border !border-[#1f232c] !text-zinc-400" />
           </div>
         </div>
       </div>
     );
   }
 
-  // CASE C: Wallet connected and signed -> Render App
   return children;
 };
 

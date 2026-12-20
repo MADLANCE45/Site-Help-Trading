@@ -15,7 +15,7 @@ import Leaderboard from './components/Leaderboard';
 import WalletProfile from './components/WalletProfile';
 import Pricing from './components/Pricing';
 import Docs from './components/Docs';
-
+import QuantArena from './pages/QuantArena';
 // 🚨 INTERRUTTORE DI MANUTENZIONE PER LA DASHBOARD
 // Lascialo a 'true' finché non risolvi il backend. Mettilo a 'false' per riattivare tutto.
 const IS_DASHBOARD_MAINTENANCE = false;
@@ -31,6 +31,7 @@ function App() {
           <Route path="/" element={<LandingPage />} />
           <Route path="/privacy-policy" element={<PrivacyPolicy />} />
           <Route path="/docs" element={<Docs />} />
+          <Route path="/arena" element={<QuantArena />} />
           {/* ========================================== */}
           {/* ROTTE DELLA DASHBOARD (Con filtro di manutenzione) */}
           {/* ========================================== */}
