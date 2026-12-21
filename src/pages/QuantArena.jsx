@@ -2,17 +2,20 @@ import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import { Link } from 'react-router-dom';
 import {
   AI_BUDGET_USD,
+  DEFAULT_PAPER_BASE_EUR,
   FRICTION_TARGET_PCT,
   loadAllQuantData,
   normalizeConfidencePct,
   normalizeEpochMs,
   fmtEur,
+  fmtNav,
   fmtPct,
   fmtPrice,
   fmtUsd,
   fmtUtcShort,
 } from '../utils/quantData';
 import QuantChart from '../components/quant/QuantChart';
+import CapitalSimulator from '../components/quant/CapitalSimulator';
 
 // ============================================================================
 // I18N DICTIONARY (DEFAULT: EN, SWITCHABLE TO IT)
@@ -21,7 +24,7 @@ import QuantChart from '../components/quant/QuantChart';
 const COPY = {
   en: {
     pageTitle: 'Quant Arena',
-    demoBadge: 'Paper Trading Demo',
+    demoBadge: 'Market-Neutral Paper Model',
     statusSyncing: 'Syncing',
     statusPartial: 'Partial feed',
     statusActive: 'Live telemetry',
@@ -30,12 +33,13 @@ const COPY = {
     aiSpend: 'AI spend',
     okxMtm: 'OKX MtM',
     refresh: 'Refresh',
+    refPaperBase: 'Reference Paper Base',
+    refLeverage: 'Leverage',
+    refAudit: 'Audit: GitHub Raw',
     partialWarning: 'Partial feed notice: some data sources could not be reached',
-    demoNotice:
-      'Simulated paper-trading environment for quantitative research. No real user funds are deployed.',
     kpi: {
       botATitle: 'Bot A — XSec #6',
-      botATag: 'Benchmark',
+      botATag: 'Pure Quant',
       botBTitle: 'Bot B — +AI Veto',
       botBTag: 'DeepSeek',
       apexTitle: 'Apex Meta',
@@ -43,6 +47,7 @@ const COPY = {
       leaderTitle: 'Arena Leader',
       frictionTitle: 'Real Friction',
       target: 'Target',
+      navLabel: 'NAV',
       maxDd: 'Max DD',
       lev: 'Lev',
       vsBotA: 'vs Bot A',
@@ -50,7 +55,7 @@ const COPY = {
       evolutions: 'Evolutions',
       fitness: 'Fitness',
       feeSpread: 'Fee + Spread',
-      cumFunding: 'Cum. Funding',
+      cumFunding: 'Funding %',
     },
     arena: {
       title: 'Jungle Arena — Evolutionary Standings & Apex Weights',
@@ -58,7 +63,7 @@ const COPY = {
       graveyard: 'Graveyard',
       colRank: 'Rank',
       colEntity: 'Species / Entity',
-      colEquity: 'Equity (€)',
+      colNav: 'NAV (Base 100)',
       colCum: 'Cum %',
       colDd: 'Max DD %',
       colTurnover: 'Turnover',
@@ -75,22 +80,25 @@ const COPY = {
       graveyardTitle: 'Extinct Species Archive',
       graveyardEmpty: 'No extinct species recorded in the evolutionary graveyard yet.',
       colExtinct: 'Extinct UTC',
-      colFinalEq: 'Final Equity',
+      colFinalNav: 'Final NAV',
       colReason: 'Reason',
     },
     positions: {
       title: 'Open Positions & Execution Friction',
+      simActiveBadge: 'Scaled to Simulated Capital',
       colCoin: 'Asset',
       colSide: 'Side',
-      colNotional: 'Notional',
+      colWeight: 'Weight %',
+      colNotional: 'Sim. Notional',
       colEntry: 'Entry',
-      colLive: 'Live (OKX)',
+      colLive: 'Live Mid',
       colMove: 'Move %',
-      colUpnl: 'uPnL',
+      colImpact: 'NAV Impact',
+      colUpnl: 'Sim. uPnL',
       empty: 'No open positions for this portfolio.',
-      totalFunding: 'Total Funding',
-      totalFees: 'Total Fees',
-      realSpread: 'Real Spread',
+      totalFunding: 'Funding Return',
+      totalFees: 'Fees Impact',
+      realSpread: 'Spread Impact',
       avgTurnover: 'Avg Turnover',
     },
     feed: {
@@ -120,7 +128,7 @@ const COPY = {
   },
   it: {
     pageTitle: 'Quant Arena',
-    demoBadge: 'Demo Paper Trading',
+    demoBadge: 'Modello Paper Market-Neutral',
     statusSyncing: 'Sincronizzazione',
     statusPartial: 'Feed parziale',
     statusActive: 'Telemetria live',
@@ -129,12 +137,13 @@ const COPY = {
     aiSpend: 'Spesa AI',
     okxMtm: 'OKX MtM',
     refresh: 'Aggiorna',
+    refPaperBase: 'Base Paper di Riferimento',
+    refLeverage: 'Leva',
+    refAudit: 'Audit: GitHub Raw',
     partialWarning: 'Avviso feed parziale: alcune sorgenti dati non sono raggiungibili',
-    demoNotice:
-      'Ambiente simulato di paper trading a scopo di ricerca quantitativa. Nessun capitale reale degli utenti viene impiegato.',
     kpi: {
       botATitle: 'Bot A — XSec #6',
-      botATag: 'Benchmark',
+      botATag: 'Pure Quant',
       botBTitle: 'Bot B — +AI Veto',
       botBTag: 'DeepSeek',
       apexTitle: 'Apex Meta',
@@ -142,6 +151,7 @@ const COPY = {
       leaderTitle: 'Leader Arena',
       frictionTitle: 'Attrito Reale',
       target: 'Target',
+      navLabel: 'NAV',
       maxDd: 'Max DD',
       lev: 'Leva',
       vsBotA: 'vs Bot A',
@@ -149,7 +159,7 @@ const COPY = {
       evolutions: 'Evoluzioni',
       fitness: 'Fitness',
       feeSpread: 'Fee + Spread',
-      cumFunding: 'Funding cum.',
+      cumFunding: 'Funding %',
     },
     arena: {
       title: 'Jungle Arena — Classifica Evolutiva e Pesi Apex',
@@ -157,7 +167,7 @@ const COPY = {
       graveyard: 'Graveyard',
       colRank: 'Pos.',
       colEntity: 'Specie / Entità',
-      colEquity: 'Equity (€)',
+      colNav: 'NAV (Base 100)',
       colCum: 'Cum %',
       colDd: 'Max DD %',
       colTurnover: 'Turnover',
@@ -174,22 +184,25 @@ const COPY = {
       graveyardTitle: 'Archivio Specie Estinte',
       graveyardEmpty: 'Nessuna specie estinta registrata nel cimitero evolutivo.',
       colExtinct: 'Estinta UTC',
-      colFinalEq: 'Equity Finale',
+      colFinalNav: 'NAV Finale',
       colReason: 'Motivo',
     },
     positions: {
       title: 'Posizioni Aperte e Attrito Reale',
+      simActiveBadge: 'Scalato su Capitale Simulato',
       colCoin: 'Asset',
       colSide: 'Lato',
-      colNotional: 'Nozionale',
+      colWeight: 'Peso %',
+      colNotional: 'Nozionale Sim.',
       colEntry: 'Entry',
-      colLive: 'Live (OKX)',
+      colLive: 'Live Mid',
       colMove: 'Var. %',
-      colUpnl: 'uPnL',
+      colImpact: 'Impatto NAV',
+      colUpnl: 'uPnL Sim.',
       empty: 'Nessuna posizione aperta per questo portafoglio.',
-      totalFunding: 'Funding Totale',
-      totalFees: 'Fee Totali',
-      realSpread: 'Spread Reale',
+      totalFunding: 'Rendimento Funding',
+      totalFees: 'Impatto Fee',
+      realSpread: 'Impatto Spread',
       avgTurnover: 'Turnover Medio',
     },
     feed: {
@@ -293,7 +306,7 @@ function formatElapsedLocalized(tsInput, agoCopy) {
 }
 
 // ============================================================================
-// COMPONENT
+// MAIN PAGE
 // ============================================================================
 
 export const QuantArena = () => {
@@ -311,7 +324,7 @@ export const QuantArena = () => {
     try {
       localStorage.setItem('memesaver_arena_lang', nextLang);
     } catch {
-      // ignore storage restrictions
+      // ignore storage errors
     }
   };
 
@@ -321,10 +334,29 @@ export const QuantArena = () => {
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
 
+  // Simulator state (lifted to sync with Chart & Open Positions Table)
+  const [simCapital, setSimCapital] = useState(5000);
+  const [simEngine, setSimEngine] = useState('botB'); // 'botA' | 'botB' | 'apex'
+  const [applySimToPositions, setApplySimToPositions] = useState(false);
+
   const [selectedSpeciesId, setSelectedSpeciesId] = useState(null);
   const [showGraveyard, setShowGraveyard] = useState(false);
   const [posTab, setPosTab] = useState('botB');
   const [feedFilter, setFeedFilter] = useState('all');
+
+  const handleSimEngineChange = (nextEngine) => {
+    setSimEngine(nextEngine);
+    if (applySimToPositions) {
+      setPosTab(nextEngine);
+    }
+  };
+
+  const handleToggleApplySim = (checked) => {
+    setApplySimToPositions(checked);
+    if (checked) {
+      setPosTab(simEngine);
+    }
+  };
 
   const refreshData = useCallback(async (isInitial = false) => {
     if (isInitial) setLoading(true);
@@ -363,22 +395,29 @@ export const QuantArena = () => {
     return data.feed.filter((item) => item.type === feedFilter);
   }, [data, feedFilter]);
 
-  const combinedFunding =
-    (botA?.histStats?.totalFunding || 0) +
-    (botB?.histStats?.totalFunding || 0) +
-    (arena?.apex?.histStats?.totalFunding || 0);
-
   const aiBudgetPct = Math.min(100, ((data?.totalAiSpendUsd || 0) / AI_BUDGET_USD) * 100);
   const systemDegraded = (data?.errors?.length || 0) > 0;
+  const refPaperBase = data?.referencePaperBase || DEFAULT_PAPER_BASE_EUR;
+  const refLeverage = data?.referenceLeverage || 1;
+
+  // Percentage impact metrics for Open Positions footer
+  const posInitCap =
+    activePositionPortfolio?.metrics?.initialCapital > 0
+      ? activePositionPortfolio.metrics.initialCapital
+      : DEFAULT_PAPER_BASE_EUR;
+  const posScale = simCapital / posInitCap;
+  const posFundingPct = ((activePositionPortfolio?.metrics?.totalFunding || 0) / posInitCap) * 100;
+  const posFeesPct = -((activePositionPortfolio?.metrics?.totalFees || 0) / posInitCap) * 100;
+  const posSpreadPct = -((activePositionPortfolio?.metrics?.totalSpread || 0) / posInitCap) * 100;
 
   return (
     <div className="min-h-screen bg-[#0D1017] text-slate-200 font-sans antialiased">
       {/* ====================================================================
-          A) TOP TELEMETRY BAR (Clean Institutional Header)
+          A) TOP TELEMETRY BAR
          ==================================================================== */}
       <header className="sticky top-0 z-30 bg-[#0D1017]/95 backdrop-blur-md border-b border-[#1E2433]">
         <div className="max-w-[1400px] mx-auto px-4 md:px-6 h-16 flex items-center justify-between gap-4">
-          {/* Left: Breadcrumb + Demo Tag */}
+          {/* Left: Breadcrumb + Model Tag */}
           <div className="flex items-center gap-3 min-w-0">
             <Link
               to="/"
@@ -398,7 +437,7 @@ export const QuantArena = () => {
           <div className="flex items-center gap-2.5 shrink-0">
             {lastRegime?.regime && (
               <span
-                className={`hidden md:inline-flex items-center px-2.5 py-1 rounded-md border text-xs font-medium tabular-nums ${regimeBadgeClass(
+                className={`hidden md:inline-flex items-center px-2.5 py-1 rounded-md border font-mono text-xs tabular-nums ${regimeBadgeClass(
                   lastRegime.regime
                 )}`}
               >
@@ -406,8 +445,8 @@ export const QuantArena = () => {
               </span>
             )}
 
-            <div className="hidden xl:flex items-center gap-2 px-3 py-1 rounded-md bg-[#131722] border border-[#222838] text-xs tabular-nums">
-              <span className="text-slate-400">{t.aiSpend}</span>
+            <div className="hidden xl:flex items-center gap-2 px-3 py-1 rounded-md bg-[#131722] border border-[#222838] text-xs font-mono tabular-nums">
+              <span className="font-sans text-slate-400">{t.aiSpend}</span>
               <span className="text-slate-200 font-medium">
                 {fmtUsd(data?.totalAiSpendUsd || 0, 2)} / ${AI_BUDGET_USD.toFixed(2)}
               </span>
@@ -453,7 +492,7 @@ export const QuantArena = () => {
           </div>
         </div>
 
-        {/* Sub-bar: Compact Telemetry Metadata */}
+        {/* Sub-bar: Discrete Audit & Reference Paper Base Metadata */}
         <div className="border-t border-[#191E2B] bg-[#0B0E14]">
           <div className="max-w-[1400px] mx-auto px-4 md:px-6 py-2 flex flex-wrap items-center justify-between gap-x-6 gap-y-1 text-xs text-slate-400 tabular-nums">
             <div className="flex flex-wrap items-center gap-x-5 gap-y-1">
@@ -471,28 +510,30 @@ export const QuantArena = () => {
               </span>
               <span>
                 {t.lastRebal}:{' '}
-                <span className="text-slate-200">{fmtUtcShort(data?.latestRebalTs)}</span>{' '}
+                <span className="font-mono text-slate-200">{fmtUtcShort(data?.latestRebalTs)}</span>{' '}
                 <span className="text-slate-500">
                   ({formatElapsedLocalized(data?.latestRebalTs, t.ago)})
                 </span>
               </span>
-              <span>
-                {t.cycles}:{' '}
-                <span className="text-slate-200">
-                  Bot A/B #{botA?.state?.rebalance_count ?? 0} · Arena #
-                  {arena?.state?.arena_rebalance_count ?? 0}
-                </span>
+              <span className="font-mono">
+                {t.cycles}: Bot A/B #{botA?.state?.rebalance_count ?? 0} · Arena #
+                {arena?.state?.arena_rebalance_count ?? 0}
               </span>
             </div>
 
-            <div className="flex items-center gap-4">
-              <span className="text-slate-500 hidden lg:inline">{t.demoNotice}</span>
-              <span
-                className={`text-[11px] font-medium ${
-                  data?.okxLive ? 'text-emerald-400' : 'text-slate-500'
-                }`}
-              >
-                {t.okxMtm}: {data?.okxLive ? 'Live' : 'Off'}
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-1 font-mono text-[11px] text-slate-500">
+              <span>
+                {t.refPaperBase}: {Math.round(refPaperBase)} EUR
+              </span>
+              <span className="text-slate-700">|</span>
+              <span>
+                {t.refLeverage}: {refLeverage.toFixed(1)}x
+              </span>
+              <span className="text-slate-700">|</span>
+              <span>{t.refAudit}</span>
+              <span className="text-slate-700">|</span>
+              <span className={data?.okxLive ? 'text-emerald-400' : 'text-slate-500'}>
+                {t.okxMtm}: {data?.okxLive ? 'LIVE' : 'OFF'}
               </span>
             </div>
           </div>
@@ -519,7 +560,7 @@ export const QuantArena = () => {
         ) : (
           <>
             {/* ====================================================================
-                B) KPI STRIP A/B + ARENA (5 Clean Fintech Cards)
+                B) KPI STRIP — CUMULATIVE % & NAV INDEX (BASE 100.00)
                ==================================================================== */}
             <section className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-4">
               {/* Bot A */}
@@ -530,20 +571,20 @@ export const QuantArena = () => {
                     {t.kpi.botATag}
                   </span>
                 </div>
-                <div className="mt-3 flex items-baseline justify-between gap-2 tabular-nums">
-                  <span className="text-2xl font-semibold tracking-tight text-white">
-                    {fmtEur(botA?.metrics?.liveEquity)}
-                  </span>
-                  <span className={`text-sm font-medium ${pnlColor(botA?.metrics?.cumPnlPct)}`}>
+                <div className="mt-3 flex items-baseline justify-between gap-2 font-mono tabular-nums">
+                  <span className={`text-2xl font-semibold tracking-tight ${pnlColor(botA?.metrics?.cumPnlPct)}`}>
                     {fmtPct(botA?.metrics?.cumPnlPct)}
                   </span>
+                  <span className="text-xs text-slate-300">
+                    {t.kpi.navLabel} {fmtNav(botA?.metrics?.navIndex)}
+                  </span>
                 </div>
-                <div className="mt-3 pt-2.5 border-t border-[#1E2433] flex items-center justify-between text-xs text-slate-400 tabular-nums">
+                <div className="mt-3 pt-2.5 border-t border-[#1E2433] flex items-center justify-between text-xs font-mono text-slate-400 tabular-nums">
                   <span>
                     {t.kpi.maxDd} {fmtPct(-(botA?.metrics?.maxDdPct || 0))}
                   </span>
                   <span>
-                    {t.kpi.lev} {botA?.state?.leverage ?? 1}x
+                    {t.kpi.lev} {(botA?.state?.leverage ?? 1).toFixed(1)}x
                   </span>
                 </div>
               </div>
@@ -556,15 +597,15 @@ export const QuantArena = () => {
                     {t.kpi.botBTag}
                   </span>
                 </div>
-                <div className="mt-3 flex items-baseline justify-between gap-2 tabular-nums">
-                  <span className="text-2xl font-semibold tracking-tight text-white">
-                    {fmtEur(botB?.metrics?.liveEquity)}
-                  </span>
-                  <span className={`text-sm font-medium ${pnlColor(botB?.metrics?.cumPnlPct)}`}>
+                <div className="mt-3 flex items-baseline justify-between gap-2 font-mono tabular-nums">
+                  <span className={`text-2xl font-semibold tracking-tight ${pnlColor(botB?.metrics?.cumPnlPct)}`}>
                     {fmtPct(botB?.metrics?.cumPnlPct)}
                   </span>
+                  <span className="text-xs text-slate-300">
+                    {t.kpi.navLabel} {fmtNav(botB?.metrics?.navIndex)}
+                  </span>
                 </div>
-                <div className="mt-3 pt-2.5 border-t border-[#1E2433] flex items-center justify-between text-xs text-slate-400 tabular-nums">
+                <div className="mt-3 pt-2.5 border-t border-[#1E2433] flex items-center justify-between text-xs font-mono text-slate-400 tabular-nums">
                   <span>
                     {t.kpi.vsBotA}{' '}
                     <strong className={`font-medium ${pnlColor(botBvsBotADelta)}`}>
@@ -585,15 +626,15 @@ export const QuantArena = () => {
                     {t.kpi.apexTag}
                   </span>
                 </div>
-                <div className="mt-3 flex items-baseline justify-between gap-2 tabular-nums">
-                  <span className="text-2xl font-semibold tracking-tight text-white">
-                    {fmtEur(arena?.apex?.metrics?.liveEquity)}
-                  </span>
-                  <span className={`text-sm font-medium ${pnlColor(arena?.apex?.metrics?.cumPnlPct)}`}>
+                <div className="mt-3 flex items-baseline justify-between gap-2 font-mono tabular-nums">
+                  <span className={`text-2xl font-semibold tracking-tight ${pnlColor(arena?.apex?.metrics?.cumPnlPct)}`}>
                     {fmtPct(arena?.apex?.metrics?.cumPnlPct)}
                   </span>
+                  <span className="text-xs text-slate-200">
+                    {t.kpi.navLabel} {fmtNav(arena?.apex?.metrics?.navIndex)}
+                  </span>
                 </div>
-                <div className="mt-3 pt-2.5 border-t border-[#1E2433] flex items-center justify-between text-xs text-slate-400 tabular-nums">
+                <div className="mt-3 pt-2.5 border-t border-[#1E2433] flex items-center justify-between text-xs font-mono text-slate-400 tabular-nums">
                   <span>
                     {t.kpi.maxDd} {fmtPct(-(arena?.apex?.metrics?.maxDdPct || 0))}
                   </span>
@@ -613,15 +654,15 @@ export const QuantArena = () => {
                     Gen {arena?.leader?.generation ?? 1}
                   </span>
                 </div>
-                <div className="mt-3 flex items-baseline justify-between gap-2 tabular-nums">
-                  <span className="text-2xl font-semibold tracking-tight text-white">
-                    {fmtEur(arena?.leader?.metrics?.liveEquity)}
-                  </span>
-                  <span className={`text-sm font-medium ${pnlColor(arena?.leader?.metrics?.cumPnlPct)}`}>
+                <div className="mt-3 flex items-baseline justify-between gap-2 font-mono tabular-nums">
+                  <span className={`text-2xl font-semibold tracking-tight ${pnlColor(arena?.leader?.metrics?.cumPnlPct)}`}>
                     {fmtPct(arena?.leader?.metrics?.cumPnlPct)}
                   </span>
+                  <span className="text-xs text-slate-300">
+                    {t.kpi.navLabel} {fmtNav(arena?.leader?.metrics?.navIndex)}
+                  </span>
                 </div>
-                <div className="mt-3 pt-2.5 border-t border-[#1E2433] flex items-center justify-between text-xs text-slate-400 tabular-nums">
+                <div className="mt-3 pt-2.5 border-t border-[#1E2433] flex items-center justify-between text-xs font-mono text-slate-400 tabular-nums">
                   <span>
                     {t.kpi.fitness} {(arena?.leader?.metrics?.fitness ?? 0).toFixed(2)}
                   </span>
@@ -631,12 +672,12 @@ export const QuantArena = () => {
                 </div>
               </div>
 
-              {/* Friction & Funding */}
+              {/* Real Friction & Funding % */}
               <div className="bg-[#131722] border border-[#222838] rounded-xl p-4 flex flex-col justify-between">
                 <div className="flex items-center justify-between gap-2">
                   <span className="text-xs font-medium text-slate-400">{t.kpi.frictionTitle}</span>
                   <span
-                    className={`text-[11px] px-1.5 py-0.5 rounded ${
+                    className={`text-[11px] px-1.5 py-0.5 rounded font-mono ${
                       (data?.avgRealFrictionPct || 0) <= FRICTION_TARGET_PCT
                         ? 'bg-emerald-500/10 text-emerald-300'
                         : 'bg-amber-500/10 text-amber-300'
@@ -645,32 +686,47 @@ export const QuantArena = () => {
                     {t.kpi.target} {FRICTION_TARGET_PCT}%
                   </span>
                 </div>
-                <div className="mt-3 flex items-baseline justify-between gap-2 tabular-nums">
+                <div className="mt-3 flex items-baseline justify-between gap-2 font-mono tabular-nums">
                   <span className="text-2xl font-semibold tracking-tight text-white">
                     {fmtPct(data?.avgRealFrictionPct || 0, false, 3)}
                   </span>
-                  <span className="text-xs text-slate-500">{t.kpi.feeSpread}</span>
+                  <span className="font-sans text-xs text-slate-500">{t.kpi.feeSpread}</span>
                 </div>
-                <div className="mt-3 pt-2.5 border-t border-[#1E2433] flex items-center justify-between text-xs text-slate-400 tabular-nums">
-                  <span>{t.kpi.cumFunding}</span>
-                  <span className={`font-medium ${pnlColor(combinedFunding)}`}>
-                    {fmtEur(combinedFunding, true)}
+                <div className="mt-3 pt-2.5 border-t border-[#1E2433] flex items-center justify-between text-xs font-mono text-slate-400 tabular-nums">
+                  <span className="font-sans">{t.kpi.cumFunding}</span>
+                  <span className={`font-medium ${pnlColor(data?.combinedFundingPct)}`}>
+                    {fmtPct(data?.combinedFundingPct || 0, true, 3)}
                   </span>
                 </div>
               </div>
             </section>
 
             {/* ====================================================================
-                C) MAIN INTERACTIVE CHART
+                C) MAIN INTERACTIVE CHART (NAV Base 100 Default + Sim Capital)
                ==================================================================== */}
             <QuantChart
               chartSeries={data?.chartSeries}
               leaderName={arena?.leader?.name}
+              simCapital={simCapital}
               lang={lang}
             />
 
             {/* ====================================================================
-                D) JUNGLE ARENA — STANDINGS, APEX WEIGHTS & DNA INSPECTOR
+                D) DEMO CAPITAL SIMULATOR (MARKET-NEUTRAL)
+               ==================================================================== */}
+            <CapitalSimulator
+              data={data}
+              capital={simCapital}
+              onCapitalChange={setSimCapital}
+              engine={simEngine}
+              onEngineChange={handleSimEngineChange}
+              applyToPositions={applySimToPositions}
+              onToggleApplyToPositions={handleToggleApplySim}
+              lang={lang}
+            />
+
+            {/* ====================================================================
+                E) JUNGLE ARENA — STANDINGS (NAV BASE 100 & CUM %)
                ==================================================================== */}
             <section className="bg-[#131722] border border-[#222838] rounded-xl overflow-hidden">
               <div className="px-5 py-4 border-b border-[#222838] flex flex-wrap items-center justify-between gap-3">
@@ -696,7 +752,7 @@ export const QuantArena = () => {
                     <tr className="border-b border-[#222838] bg-[#10141E] text-xs font-medium text-slate-400">
                       <th className="py-3 px-5 w-14">{t.arena.colRank}</th>
                       <th className="py-3 px-4">{t.arena.colEntity}</th>
-                      <th className="py-3 px-4 text-right">{t.arena.colEquity}</th>
+                      <th className="py-3 px-4 text-right">{t.arena.colNav}</th>
                       <th className="py-3 px-4 text-right">{t.arena.colCum}</th>
                       <th className="py-3 px-4 text-right">{t.arena.colDd}</th>
                       <th className="py-3 px-4 text-right">{t.arena.colTurnover}</th>
@@ -715,22 +771,22 @@ export const QuantArena = () => {
                               isSelected ? 'bg-[#1A2030]' : 'hover:bg-[#171C29]'
                             }`}
                           >
-                            <td className="py-3.5 px-5 text-slate-500 text-xs font-medium">
+                            <td className="py-3.5 px-5 font-mono text-slate-500 text-xs font-medium">
                               {String(idx + 1).padStart(2, '0')}
                             </td>
                             <td className="py-3.5 px-4">
                               <div className="flex flex-wrap items-center gap-2">
                                 <span className="font-medium text-slate-100">{sp.name}</span>
-                                <span className="text-[11px] px-1.5 py-0.5 rounded bg-[#1D2436] text-slate-300">
+                                <span className="text-[11px] font-mono px-1.5 py-0.5 rounded bg-[#1D2436] text-slate-300">
                                   GEN {sp.generation ?? 1}
                                 </span>
                                 {sp.isKing && (
-                                  <span className="text-[11px] px-1.5 py-0.5 rounded bg-amber-500/15 text-amber-300">
+                                  <span className="text-[11px] font-mono px-1.5 py-0.5 rounded bg-amber-500/15 text-amber-300">
                                     KING
                                   </span>
                                 )}
                                 {sp.protected && (
-                                  <span className="text-[11px] px-1.5 py-0.5 rounded bg-slate-700/60 text-slate-300">
+                                  <span className="text-[11px] font-mono px-1.5 py-0.5 rounded bg-slate-700/60 text-slate-300">
                                     PROTECTED
                                   </span>
                                 )}
@@ -739,24 +795,24 @@ export const QuantArena = () => {
                                 <div className="text-xs text-slate-400 mt-0.5">{sp.archetype}</div>
                               )}
                             </td>
-                            <td className="py-3.5 px-4 text-right text-slate-100 font-medium">
-                              <div>{fmtEur(sp.metrics.liveEquity)}</div>
-                              {sp.metrics.hasLiveMtm && Math.abs(sp.metrics.mtmDelta) >= 0.01 && (
-                                <div className={`text-[11px] font-normal ${pnlColor(sp.metrics.mtmDelta)}`}>
-                                  MtM {fmtEur(sp.metrics.mtmDelta, true)}
+                            <td className="py-3.5 px-4 text-right font-mono text-slate-100 font-medium">
+                              <div>{fmtNav(sp.metrics.navIndex)}</div>
+                              {sp.metrics.hasLiveMtm && Math.abs(sp.metrics.mtmDeltaPct) >= 0.01 && (
+                                <div className={`text-[11px] font-normal ${pnlColor(sp.metrics.mtmDeltaPct)}`}>
+                                  MtM {fmtPct(sp.metrics.mtmDeltaPct)}
                                 </div>
                               )}
                             </td>
-                            <td className={`py-3.5 px-4 text-right font-medium ${pnlColor(sp.metrics.cumPnlPct)}`}>
+                            <td className={`py-3.5 px-4 text-right font-mono font-medium ${pnlColor(sp.metrics.cumPnlPct)}`}>
                               {fmtPct(sp.metrics.cumPnlPct)}
                             </td>
-                            <td className="py-3.5 px-4 text-right text-rose-400">
+                            <td className="py-3.5 px-4 text-right font-mono text-rose-400">
                               {fmtPct(-sp.metrics.maxDdPct)}
                             </td>
-                            <td className="py-3.5 px-4 text-right text-slate-400">
+                            <td className="py-3.5 px-4 text-right font-mono text-slate-400">
                               {fmtPct(sp.avgTurnoverPct, false, 1)}
                             </td>
-                            <td className={`py-3.5 px-4 text-right font-semibold ${pnlColor(sp.metrics.fitness)}`}>
+                            <td className={`py-3.5 px-4 text-right font-mono font-semibold ${pnlColor(sp.metrics.fitness)}`}>
                               {sp.metrics.fitness.toFixed(2)}
                             </td>
                             <td className="py-3.5 px-5 text-right">
@@ -767,7 +823,7 @@ export const QuantArena = () => {
                                     style={{ width: `${Math.min(100, Math.max(0, sp.apexWeightPct))}%` }}
                                   />
                                 </div>
-                                <span className="w-11 text-right text-slate-200 text-xs font-medium">
+                                <span className="w-11 text-right font-mono text-slate-200 text-xs font-medium">
                                   {sp.apexWeightPct.toFixed(1)}%
                                 </span>
                               </div>
@@ -785,34 +841,34 @@ export const QuantArena = () => {
                                       <span>{t.arena.dnaTitle}</span>
                                       <span className="font-mono text-slate-500 text-[11px]">{sp.id}</span>
                                     </div>
-                                    <div className="grid grid-cols-2 gap-y-2 gap-x-4 text-xs tabular-nums">
+                                    <div className="grid grid-cols-2 gap-y-2 gap-x-4 text-xs font-mono tabular-nums">
                                       <div className="flex justify-between">
-                                        <span className="text-slate-400">lookback</span>
+                                        <span className="font-sans text-slate-400">lookback</span>
                                         <span className="text-slate-100 font-medium">{sp.dna?.lookback_bars ?? '--'}</span>
                                       </div>
                                       <div className="flex justify-between">
-                                        <span className="text-slate-400">smooth</span>
+                                        <span className="font-sans text-slate-400">smooth</span>
                                         <span className="text-slate-100 font-medium">{sp.dna?.smooth_bars ?? '--'}</span>
                                       </div>
                                       <div className="flex justify-between">
-                                        <span className="text-slate-400">top_k / keep_k</span>
+                                        <span className="font-sans text-slate-400">top_k / keep_k</span>
                                         <span className="text-slate-100 font-medium">
                                           {sp.dna?.top_k ?? '--'} / {sp.dna?.keep_k ?? '--'}
                                         </span>
                                       </div>
                                       <div className="flex justify-between">
-                                        <span className="text-slate-400">weighting</span>
+                                        <span className="font-sans text-slate-400">weighting</span>
                                         <span className="text-slate-100 font-medium">{sp.dna?.weighting ?? '--'}</span>
                                       </div>
                                     </div>
 
-                                    <div className="mt-3.5 pt-3 border-t border-[#1E2433] space-y-2 text-xs tabular-nums">
+                                    <div className="mt-3.5 pt-3 border-t border-[#1E2433] space-y-2 text-xs font-mono tabular-nums">
                                       {['w_mom', 'w_fund', 'w_trap', 'w_rev'].map((wk) => {
                                         const wVal = Number(sp.dna?.[wk] ?? 0);
                                         const barPct = Math.min(100, Math.abs(wVal) * 100);
                                         return (
                                           <div key={wk} className="flex items-center gap-2.5">
-                                            <span className="w-14 font-mono text-[11px] text-slate-400">{wk}</span>
+                                            <span className="w-14 text-[11px] text-slate-400">{wk}</span>
                                             <div className="flex-1 h-1.5 rounded-full bg-[#1E2433] overflow-hidden">
                                               <div
                                                 className={`h-full rounded-full ${
@@ -836,7 +892,7 @@ export const QuantArena = () => {
                                       <div className="flex items-center justify-between text-xs font-semibold text-slate-300 mb-2.5">
                                         <span>{t.arena.regimeFitTitle}</span>
                                         {sp.fitScore !== null && (
-                                          <span className="text-sky-300 tabular-nums">
+                                          <span className="font-mono text-sky-300 tabular-nums">
                                             {Number(sp.fitScore).toFixed(2)}
                                           </span>
                                         )}
@@ -845,13 +901,13 @@ export const QuantArena = () => {
                                         {sp.rationale || t.arena.noRationale}
                                       </p>
                                     </div>
-                                    <div className="mt-4 pt-3 border-t border-[#1E2433] text-xs text-slate-500 flex justify-between tabular-nums">
-                                      <span>{t.arena.bornUtc}</span>
+                                    <div className="mt-4 pt-3 border-t border-[#1E2433] text-xs text-slate-500 flex justify-between font-mono tabular-nums">
+                                      <span className="font-sans">{t.arena.bornUtc}</span>
                                       <span>{fmtUtcShort(sp.born_utc)}</span>
                                     </div>
                                   </div>
 
-                                  {/* Species Open Positions */}
+                                  {/* Species Open Positions (Weight % default) */}
                                   <div className="border border-[#222838] bg-[#131722] rounded-lg p-4">
                                     <div className="text-xs font-semibold text-slate-300 mb-2.5">
                                       {t.arena.openPositions} ({sp.metrics.positionsList.length})
@@ -859,7 +915,7 @@ export const QuantArena = () => {
                                     {sp.metrics.positionsList.length === 0 ? (
                                       <div className="text-xs text-slate-500">{t.arena.noPositions}</div>
                                     ) : (
-                                      <div className="max-h-40 overflow-y-auto divide-y divide-[#1D2332] text-xs tabular-nums">
+                                      <div className="max-h-40 overflow-y-auto divide-y divide-[#1D2332] text-xs font-mono tabular-nums">
                                         {sp.metrics.positionsList.map((pos) => (
                                           <div
                                             key={`${pos.coin}_${pos.side}`}
@@ -875,11 +931,11 @@ export const QuantArena = () => {
                                               >
                                                 {pos.side}
                                               </span>
-                                              <span className="font-medium text-slate-200">{pos.coin}</span>
+                                              <span className="font-sans font-medium text-slate-200">{pos.coin}</span>
                                             </div>
                                             <div className="text-right">
-                                              <span className="text-slate-400 mr-2 font-mono text-[11px]">
-                                                {fmtPrice(pos.entryPx)}
+                                              <span className="text-slate-400 mr-2">
+                                                {fmtPct(pos.signedWeightPct, true, 1)}
                                               </span>
                                               {pos.movePct !== null && (
                                                 <span className={`font-medium ${pnlColor(pos.movePct)}`}>
@@ -902,38 +958,38 @@ export const QuantArena = () => {
 
                     {/* Highlighted Apex Meta Row */}
                     <tr className="bg-[#161E2B] border-t border-[#2E384D]">
-                      <td className="py-3.5 px-5 text-emerald-400 text-xs font-semibold">META</td>
+                      <td className="py-3.5 px-5 font-mono text-emerald-400 text-xs font-semibold">META</td>
                       <td className="py-3.5 px-4">
                         <div className="flex items-center gap-2">
                           <span className="font-semibold text-white">{t.arena.metaName}</span>
-                          <span className="text-[11px] px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-300">
+                          <span className="text-[11px] font-mono px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-300">
                             ENSEMBLE
                           </span>
                         </div>
                         <div className="text-xs text-slate-400 mt-0.5">{t.arena.metaSub}</div>
                       </td>
-                      <td className="py-3.5 px-4 text-right text-white font-semibold">
-                        <div>{fmtEur(arena?.apex?.metrics?.liveEquity)}</div>
+                      <td className="py-3.5 px-4 text-right font-mono text-white font-semibold">
+                        <div>{fmtNav(arena?.apex?.metrics?.navIndex)}</div>
                         {arena?.apex?.metrics?.hasLiveMtm &&
-                          Math.abs(arena.apex.metrics.mtmDelta) >= 0.01 && (
-                            <div className={`text-[11px] font-normal ${pnlColor(arena.apex.metrics.mtmDelta)}`}>
-                              MtM {fmtEur(arena.apex.metrics.mtmDelta, true)}
+                          Math.abs(arena.apex.metrics.mtmDeltaPct) >= 0.01 && (
+                            <div className={`text-[11px] font-normal ${pnlColor(arena.apex.metrics.mtmDeltaPct)}`}>
+                              MtM {fmtPct(arena.apex.metrics.mtmDeltaPct)}
                             </div>
                           )}
                       </td>
-                      <td className={`py-3.5 px-4 text-right font-semibold ${pnlColor(arena?.apex?.metrics?.cumPnlPct)}`}>
+                      <td className={`py-3.5 px-4 text-right font-mono font-semibold ${pnlColor(arena?.apex?.metrics?.cumPnlPct)}`}>
                         {fmtPct(arena?.apex?.metrics?.cumPnlPct)}
                       </td>
-                      <td className="py-3.5 px-4 text-right text-rose-400">
+                      <td className="py-3.5 px-4 text-right font-mono text-rose-400">
                         {fmtPct(-(arena?.apex?.metrics?.maxDdPct || 0))}
                       </td>
-                      <td className="py-3.5 px-4 text-right text-slate-400">
+                      <td className="py-3.5 px-4 text-right font-mono text-slate-400">
                         {fmtPct(arena?.apex?.histStats?.avgTurnoverPct || 0, false, 1)}
                       </td>
-                      <td className={`py-3.5 px-4 text-right font-semibold ${pnlColor(arena?.apex?.metrics?.fitness)}`}>
+                      <td className={`py-3.5 px-4 text-right font-mono font-semibold ${pnlColor(arena?.apex?.metrics?.fitness)}`}>
                         {(arena?.apex?.metrics?.fitness ?? 0).toFixed(2)}
                       </td>
-                      <td className="py-3.5 px-5 text-right text-emerald-400 text-xs font-semibold">
+                      <td className="py-3.5 px-5 text-right font-mono text-emerald-400 text-xs font-semibold">
                         100.0%
                       </td>
                     </tr>
@@ -953,39 +1009,45 @@ export const QuantArena = () => {
                     </div>
                   ) : (
                     <div className="overflow-x-auto">
-                      <table className="w-full text-left border-collapse text-xs tabular-nums">
+                      <table className="w-full text-left border-collapse text-xs font-mono tabular-nums">
                         <thead>
-                          <tr className="border-b border-[#222838] text-slate-400">
+                          <tr className="border-b border-[#222838] font-sans text-slate-400">
                             <th className="py-2 px-3">{t.arena.colExtinct}</th>
                             <th className="py-2 px-3">{t.arena.colEntity}</th>
-                            <th className="py-2 px-3 text-right">{t.arena.colFinalEq}</th>
+                            <th className="py-2 px-3 text-right">{t.arena.colFinalNav}</th>
                             <th className="py-2 px-3 text-right">{t.arena.colDd}</th>
                             <th className="py-2 px-3 text-right">{t.arena.colFitness}</th>
                             <th className="py-2 px-3">{t.arena.colReason}</th>
                           </tr>
                         </thead>
                         <tbody className="divide-y divide-[#1D2332]">
-                          {arena.graveyard.map((g, idx) => (
-                            <tr key={`${g.id}_${idx}`}>
-                              <td className="py-2.5 px-3 text-slate-400">{fmtUtcShort(g.died_utc)}</td>
-                              <td className="py-2.5 px-3 text-slate-200 font-medium">
-                                {g.name}{' '}
-                                <span className="text-[11px] text-slate-500 font-normal ml-1">
-                                  GEN {g.generation} · EXTINCT
-                                </span>
-                              </td>
-                              <td className="py-2.5 px-3 text-right text-slate-200">
-                                {fmtEur(g.final_equity)}
-                              </td>
-                              <td className="py-2.5 px-3 text-right text-rose-400">
-                                {fmtPct(-Math.abs(Number(g.max_dd_pct || 0)))}
-                              </td>
-                              <td className="py-2.5 px-3 text-right text-slate-400">
-                                {Number(g.fitness || 0).toFixed(2)}
-                              </td>
-                              <td className="py-2.5 px-3 text-slate-400">{g.reason || '--'}</td>
-                            </tr>
-                          ))}
+                          {arena.graveyard.map((g, idx) => {
+                            const finalNav =
+                              refPaperBase > 0
+                                ? (Number(g.final_equity || refPaperBase) / refPaperBase) * 100
+                                : 100;
+                            return (
+                              <tr key={`${g.id}_${idx}`}>
+                                <td className="py-2.5 px-3 text-slate-400">{fmtUtcShort(g.died_utc)}</td>
+                                <td className="py-2.5 px-3 font-sans text-slate-200 font-medium">
+                                  {g.name}{' '}
+                                  <span className="font-mono text-[11px] text-slate-500 font-normal ml-1">
+                                    GEN {g.generation} · EXTINCT
+                                  </span>
+                                </td>
+                                <td className="py-2.5 px-3 text-right text-slate-200">
+                                  {fmtNav(finalNav)}
+                                </td>
+                                <td className="py-2.5 px-3 text-right text-rose-400">
+                                  {fmtPct(-Math.abs(Number(g.max_dd_pct || 0)))}
+                                </td>
+                                <td className="py-2.5 px-3 text-right text-slate-400">
+                                  {Number(g.fitness || 0).toFixed(2)}
+                                </td>
+                                <td className="py-2.5 px-3 font-sans text-slate-400">{g.reason || '--'}</td>
+                              </tr>
+                            );
+                          })}
                         </tbody>
                       </table>
                     </div>
@@ -995,13 +1057,20 @@ export const QuantArena = () => {
             </section>
 
             {/* ====================================================================
-                E) OPEN POSITIONS & INTELLIGENCE FEED
+                F) OPEN POSITIONS (WEIGHT % DEFAULT / SCALED SIM €) & INTELLIGENCE FEED
                ==================================================================== */}
             <section className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-              {/* Left (7/12): Live Positions & Historical Friction */}
+              {/* Left (7/12): Live Positions & Friction */}
               <div className="lg:col-span-7 bg-[#131722] border border-[#222838] rounded-xl overflow-hidden flex flex-col">
                 <div className="px-5 py-4 border-b border-[#222838] flex flex-wrap items-center justify-between gap-2">
-                  <h2 className="text-sm font-semibold text-slate-100">{t.positions.title}</h2>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <h2 className="text-sm font-semibold text-slate-100">{t.positions.title}</h2>
+                    {applySimToPositions && (
+                      <span className="px-2 py-0.5 rounded bg-emerald-500/10 border border-emerald-500/25 font-mono text-[10px] text-emerald-300 tabular-nums">
+                        {t.positions.simActiveBadge}: {fmtEur(simCapital, false, 0)}
+                      </span>
+                    )}
+                  </div>
                   <div className="inline-flex p-0.5 rounded-lg bg-[#0D1017] border border-[#222838]">
                     {[
                       { id: 'botA', label: 'Bot A' },
@@ -1030,87 +1099,123 @@ export const QuantArena = () => {
                       <tr className="border-b border-[#222838] bg-[#10141E] text-slate-400 font-medium">
                         <th className="py-2.5 px-4">{t.positions.colCoin}</th>
                         <th className="py-2.5 px-3">{t.positions.colSide}</th>
-                        <th className="py-2.5 px-3 text-right">{t.positions.colNotional}</th>
+                        <th className="py-2.5 px-3 text-right">{t.positions.colWeight}</th>
+                        {applySimToPositions && (
+                          <th className="py-2.5 px-3 text-right">{t.positions.colNotional}</th>
+                        )}
                         <th className="py-2.5 px-3 text-right">{t.positions.colEntry}</th>
                         <th className="py-2.5 px-3 text-right">{t.positions.colLive}</th>
                         <th className="py-2.5 px-3 text-right">{t.positions.colMove}</th>
-                        <th className="py-2.5 px-4 text-right">{t.positions.colUpnl}</th>
+                        <th className="py-2.5 px-4 text-right">
+                          {applySimToPositions ? t.positions.colUpnl : t.positions.colImpact}
+                        </th>
                       </tr>
                     </thead>
-                    <tbody className="divide-y divide-[#1D2332] tabular-nums">
+                    <tbody className="divide-y divide-[#1D2332] font-mono tabular-nums">
                       {!activePositionPortfolio?.metrics?.positionsList?.length ? (
                         <tr>
-                          <td colSpan={7} className="py-8 text-center text-slate-500">
+                          <td colSpan={applySimToPositions ? 8 : 7} className="py-8 text-center font-sans text-slate-500">
                             {t.positions.empty}
                           </td>
                         </tr>
                       ) : (
-                        activePositionPortfolio.metrics.positionsList.map((pos) => (
-                          <tr key={`${pos.coin}_${pos.side}`} className="hover:bg-[#171C29]">
-                            <td className="py-2.5 px-4 font-semibold text-slate-100">{pos.coin}</td>
-                            <td className="py-2.5 px-3">
-                              <span
-                                className={`text-[10px] font-semibold px-1.5 py-0.5 rounded ${
-                                  pos.side === 'LONG'
-                                    ? 'bg-emerald-500/15 text-emerald-300'
-                                    : 'bg-rose-500/15 text-rose-300'
+                        activePositionPortfolio.metrics.positionsList.map((pos) => {
+                          const scaledNotional = pos.notional * posScale;
+                          const scaledUpnl = pos.uPnl !== null ? pos.uPnl * posScale : null;
+                          return (
+                            <tr key={`${pos.coin}_${pos.side}`} className="hover:bg-[#171C29]">
+                              <td className="py-2.5 px-4 font-sans font-semibold text-slate-100">{pos.coin}</td>
+                              <td className="py-2.5 px-3">
+                                <span
+                                  className={`text-[10px] font-semibold px-1.5 py-0.5 rounded ${
+                                    pos.side === 'LONG'
+                                      ? 'bg-emerald-500/15 text-emerald-300'
+                                      : 'bg-rose-500/15 text-rose-300'
+                                  }`}
+                                >
+                                  {pos.side}
+                                </span>
+                              </td>
+                              <td
+                                className={`py-2.5 px-3 text-right ${
+                                  pos.side === 'LONG' ? 'text-emerald-300' : 'text-rose-300'
                                 }`}
                               >
-                                {pos.side}
-                              </span>
-                            </td>
-                            <td className="py-2.5 px-3 text-right text-slate-300">
-                              {fmtEur(pos.notional)}
-                            </td>
-                            <td className="py-2.5 px-3 text-right text-slate-400 font-mono text-[11px]">
-                              {fmtPrice(pos.entryPx)}
-                            </td>
-                            <td className="py-2.5 px-3 text-right text-slate-200 font-mono text-[11px]">
-                              {pos.livePx ? fmtPrice(pos.livePx) : '--'}
-                            </td>
-                            <td
-                              className={`py-2.5 px-3 text-right font-medium ${
-                                pos.movePct !== null ? pnlColor(pos.movePct) : 'text-slate-500'
-                              }`}
-                            >
-                              {pos.movePct !== null ? fmtPct(pos.movePct) : '--'}
-                            </td>
-                            <td
-                              className={`py-2.5 px-4 text-right font-medium ${
-                                pos.uPnl !== null ? pnlColor(pos.uPnl) : 'text-slate-500'
-                              }`}
-                            >
-                              {pos.uPnl !== null ? fmtEur(pos.uPnl, true) : '--'}
-                            </td>
-                          </tr>
-                        ))
+                                {fmtPct(pos.signedWeightPct, true, 1)}
+                              </td>
+                              {applySimToPositions && (
+                                <td className="py-2.5 px-3 text-right text-slate-200">
+                                  {fmtEur(scaledNotional)}
+                                </td>
+                              )}
+                              <td className="py-2.5 px-3 text-right text-slate-400 text-[11px]">
+                                {fmtPrice(pos.entryPx)}
+                              </td>
+                              <td className="py-2.5 px-3 text-right text-slate-200 text-[11px]">
+                                {pos.livePx ? fmtPrice(pos.livePx) : '--'}
+                              </td>
+                              <td
+                                className={`py-2.5 px-3 text-right font-medium ${
+                                  pos.movePct !== null ? pnlColor(pos.movePct) : 'text-slate-500'
+                                }`}
+                              >
+                                {pos.movePct !== null ? fmtPct(pos.movePct) : '--'}
+                              </td>
+                              <td
+                                className={`py-2.5 px-4 text-right font-medium ${
+                                  applySimToPositions
+                                    ? scaledUpnl !== null
+                                      ? pnlColor(scaledUpnl)
+                                      : 'text-slate-500'
+                                    : pos.navImpactPct !== null
+                                      ? pnlColor(pos.navImpactPct)
+                                      : 'text-slate-500'
+                                }`}
+                              >
+                                {applySimToPositions
+                                  ? scaledUpnl !== null
+                                    ? fmtEur(scaledUpnl, true)
+                                    : '--'
+                                  : pos.navImpactPct !== null
+                                    ? fmtPct(pos.navImpactPct)
+                                    : '--'}
+                              </td>
+                            </tr>
+                          );
+                        })
                       )}
                     </tbody>
                   </table>
                 </div>
 
-                {/* Historical Friction Summary */}
-                <div className="grid grid-cols-2 sm:grid-cols-4 border-t border-[#222838] bg-[#10141E] divide-y sm:divide-y-0 sm:divide-x divide-[#222838] text-xs tabular-nums">
+                {/* Historical Friction Summary (% Impact by default, scaled EUR if toggle active) */}
+                <div className="grid grid-cols-2 sm:grid-cols-4 border-t border-[#222838] bg-[#10141E] divide-y sm:divide-y-0 sm:divide-x divide-[#222838] text-xs font-mono tabular-nums">
                   <div className="p-3.5">
-                    <div className="text-slate-400 text-[11px]">{t.positions.totalFunding}</div>
-                    <div className={`mt-1 font-semibold ${pnlColor(activePositionPortfolio?.histStats?.totalFunding)}`}>
-                      {fmtEur(activePositionPortfolio?.histStats?.totalFunding || 0, true)}
+                    <div className="font-sans text-slate-400 text-[11px]">{t.positions.totalFunding}</div>
+                    <div className={`mt-1 font-semibold ${pnlColor(posFundingPct)}`}>
+                      {applySimToPositions
+                        ? fmtEur((activePositionPortfolio?.metrics?.totalFunding || 0) * posScale, true)
+                        : fmtPct(posFundingPct, true, 3)}
                     </div>
                   </div>
                   <div className="p-3.5">
-                    <div className="text-slate-400 text-[11px]">{t.positions.totalFees}</div>
+                    <div className="font-sans text-slate-400 text-[11px]">{t.positions.totalFees}</div>
                     <div className="mt-1 font-semibold text-slate-100">
-                      {fmtEur(activePositionPortfolio?.histStats?.totalFees || 0)}
+                      {applySimToPositions
+                        ? fmtEur(-(activePositionPortfolio?.metrics?.totalFees || 0) * posScale, true)
+                        : fmtPct(posFeesPct, true, 3)}
                     </div>
                   </div>
                   <div className="p-3.5">
-                    <div className="text-slate-400 text-[11px]">{t.positions.realSpread}</div>
+                    <div className="font-sans text-slate-400 text-[11px]">{t.positions.realSpread}</div>
                     <div className="mt-1 font-semibold text-slate-100">
-                      {fmtEur(activePositionPortfolio?.histStats?.totalSpread || 0)}
+                      {applySimToPositions
+                        ? fmtEur(-(activePositionPortfolio?.metrics?.totalSpread || 0) * posScale, true)
+                        : fmtPct(posSpreadPct, true, 3)}
                     </div>
                   </div>
                   <div className="p-3.5">
-                    <div className="text-slate-400 text-[11px]">{t.positions.avgTurnover}</div>
+                    <div className="font-sans text-slate-400 text-[11px]">{t.positions.avgTurnover}</div>
                     <div className="mt-1 font-semibold text-slate-100">
                       {fmtPct(activePositionPortfolio?.histStats?.avgTurnoverPct || 0, false, 1)}
                     </div>
@@ -1122,7 +1227,7 @@ export const QuantArena = () => {
               <div className="lg:col-span-5 bg-[#131722] border border-[#222838] rounded-xl overflow-hidden flex flex-col">
                 <div className="px-5 py-4 border-b border-[#222838] flex items-center justify-between gap-2">
                   <h2 className="text-sm font-semibold text-slate-100">{t.feed.title}</h2>
-                  <span className="text-xs text-slate-400 tabular-nums">
+                  <span className="font-mono text-xs text-slate-400 tabular-nums">
                     {filteredFeed.length} {t.feed.events}
                   </span>
                 </div>
@@ -1132,7 +1237,7 @@ export const QuantArena = () => {
                   <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
                     <span className="text-slate-400 font-medium">{t.feed.currentRegime}</span>
                     <span
-                      className={`px-2 py-0.5 rounded border text-xs font-medium tabular-nums ${regimeBadgeClass(
+                      className={`px-2 py-0.5 rounded border font-mono text-xs font-medium tabular-nums ${regimeBadgeClass(
                         lastRegime?.regime
                       )}`}
                     >
@@ -1190,7 +1295,7 @@ export const QuantArena = () => {
                   ) : (
                     filteredFeed.slice(0, 40).map((item) => (
                       <div key={item.id} className="p-4 space-y-2 hover:bg-[#161B28] transition-colors">
-                        <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] tabular-nums">
+                        <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] font-mono tabular-nums">
                           <div className="flex items-center gap-1.5 flex-wrap">
                             <span
                               className={`px-2 py-0.5 rounded font-medium ${
@@ -1207,10 +1312,10 @@ export const QuantArena = () => {
                                   ? 'EVOLUTION'
                                   : item.regime.replace(/_/g, ' ')}
                             </span>
-                            <span className="px-1.5 py-0.5 rounded bg-[#1E2433] text-slate-300 font-mono text-[10px]">
+                            <span className="px-1.5 py-0.5 rounded bg-[#1E2433] text-slate-300 text-[10px]">
                               {item.grounding}
                             </span>
-                            <span className="text-slate-500 truncate max-w-[130px]">{item.model}</span>
+                            <span className="font-sans text-slate-500 truncate max-w-[130px]">{item.model}</span>
                           </div>
                           <span className="text-slate-500">{fmtUtcShort(item.iso)}</span>
                         </div>
@@ -1251,7 +1356,7 @@ export const QuantArena = () => {
                           <div className="space-y-1.5 text-xs">
                             <div className="text-slate-400 tabular-nums">
                               {t.feed.confidence}:{' '}
-                              <span className="text-slate-200 font-medium">{item.confidence}%</span>
+                              <span className="font-mono text-slate-200 font-medium">{item.confidence}%</span>
                             </div>
                             {item.macroThesis && (
                               <p className="text-slate-300 leading-relaxed">{item.macroThesis}</p>
@@ -1283,7 +1388,7 @@ export const QuantArena = () => {
                           </div>
                         )}
 
-                        <div className="flex items-center justify-between text-[11px] text-slate-500 pt-1 tabular-nums">
+                        <div className="flex items-center justify-between text-[11px] font-mono text-slate-500 pt-1 tabular-nums">
                           <span>
                             {item.tokensIn > 0 || item.tokensOut > 0
                               ? `${item.tokensIn} in / ${item.tokensOut} out tok`

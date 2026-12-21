@@ -9,6 +9,9 @@ const OKX_BTC_CANDLES_URL =
 
 export const AI_BUDGET_USD = 13.5;
 export const FRICTION_TARGET_PCT = 0.15;
+export const DEFAULT_PAPER_BASE_EUR = 300;
+export const OKX_TAKER_FEE_PCT = 0.045;
+export const BACKTEST_2Y_MAX_DD_PCT = 16.1;
 
 // ============================================================================
 // PARSERS (RFC-4180 CSV & SAFE JSONL)
@@ -84,7 +87,7 @@ export function parseJSONL(text) {
     try {
       out.push(JSON.parse(trimmed));
     } catch {
-      // Skip malformed line without breaking the rest of the log
+      // Ignore malformed line
     }
   }
   return out;
@@ -98,14 +101,6 @@ export function toNum(val, fallback = 0) {
   if (val === null || val === undefined || val === '') return fallback;
   const n = Number(val);
   return Number.isFinite(n) ? n : fallback;
-}
-
-export function parsePipeList(str) {
-  if (!str || typeof str !== 'string') return [];
-  return str
-    .split('|')
-    .map((s) => s.trim())
-    .filter(Boolean);
 }
 
 export function normalizeEpochMs(ts) {
@@ -125,11 +120,12 @@ export function normalizeConfidencePct(conf) {
   return n <= 1 ? Math.round(n * 100) : Math.round(n);
 }
 
-export function fmtEur(val, signed = false) {
-  const n = toNum(val, 0);
+export function fmtEur(val, signed = false, decimals = 2) {
+  const raw = toNum(val, 0);
+  const n = Math.abs(raw) < 1e-9 ? 0 : raw;
   const abs = Math.abs(n).toLocaleString('en-US', {
-    minimumFractionDigits: 2,
-    maximumFractionDigits: 2,
+    minimumFractionDigits: decimals,
+    maximumFractionDigits: decimals,
   });
   if (signed) {
     if (n > 0) return `+€${abs}`;
@@ -139,8 +135,14 @@ export function fmtEur(val, signed = false) {
   return n < 0 ? `-€${abs}` : `€${abs}`;
 }
 
+export function fmtNav(val) {
+  const n = toNum(val, 100);
+  return n.toFixed(2);
+}
+
 export function fmtPct(val, signed = true, decimals = 2) {
-  const n = toNum(val, 0);
+  const raw = toNum(val, 0);
+  const n = Math.abs(raw) < 1e-9 ? 0 : raw;
   const fixed = Math.abs(n).toFixed(decimals);
   if (!signed) return `${n < 0 ? '-' : ''}${fixed}%`;
   if (n > 0) return `+${fixed}%`;
@@ -152,7 +154,9 @@ export function fmtPrice(val) {
   const n = toNum(val, 0);
   if (n === 0) return '--';
   const abs = Math.abs(n);
-  if (abs >= 1000) return n.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  if (abs >= 1000) {
+    return n.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  }
   if (abs >= 1) return n.toFixed(4);
   if (abs >= 0.01) return n.toFixed(5);
   return n.toFixed(7);
@@ -169,17 +173,6 @@ export function fmtUtcShort(tsInput) {
   const d = new Date(ms);
   const pad = (x) => String(x).padStart(2, '0');
   return `${d.getUTCFullYear()}-${pad(d.getUTCMonth() + 1)}-${pad(d.getUTCDate())} ${pad(d.getUTCHours())}:${pad(d.getUTCMinutes())} UTC`;
-}
-
-export function fmtElapsedHours(tsInput) {
-  const ms = normalizeEpochMs(tsInput);
-  if (!ms) return '--';
-  const diffMs = Math.max(0, Date.now() - ms);
-  const mins = Math.floor(diffMs / 60000);
-  if (mins < 60) return `${mins}m ago`;
-  const hrs = diffMs / 3600000;
-  if (hrs < 48) return `${hrs.toFixed(1)}h ago`;
-  return `${(hrs / 24).toFixed(1)}d ago`;
 }
 
 export function normalizeCoinKey(coin) {
@@ -248,6 +241,7 @@ async function fetchOkxBtcCandles() {
     return json.data
       .map((c) => ({
         ts: toNum(c[0], 0),
+        open: toNum(c[1], 0),
         close: toNum(c[4], 0),
       }))
       .filter((c) => c.ts > 0 && c.close > 0)
@@ -258,36 +252,127 @@ async function fetchOkxBtcCandles() {
 }
 
 // ============================================================================
-// QUANT METRICS ENGINE
+// QUANT METRICS & BTC BENCHMARK HELPERS
 // ============================================================================
 
-export function computePortfolioLive(portfolio, okxMap, fallbackInitial = 100) {
-  if (!portfolio) {
+export function computeHistoryStats(historyRows, leverage = 1) {
+  if (!Array.isArray(historyRows) || historyRows.length === 0) {
     return {
-      initialCapital: fallbackInitial,
-      walletBalance: fallbackInitial,
-      lastEquity: fallbackInitial,
-      liveEquity: fallbackInitial,
-      mtmDelta: 0,
-      hasLiveMtm: false,
-      cumPnlPct: 0,
-      maxDdPct: 0,
       totalFees: 0,
       totalSpread: 0,
       totalFunding: 0,
+      avgTurnoverPct: 0,
+      avgFrictionPct: 0,
+      avgSpreadPct: 0,
+      firstTs: null,
+    };
+  }
+
+  let totalFees = 0;
+  let totalSpread = 0;
+  let totalFunding = 0;
+  let turnoverSum = 0;
+  let frictionWeightedCost = 0;
+  let spreadWeightedCost = 0;
+  let frictionWeightedNotional = 0;
+  let firstTs = null;
+  const lev = Math.max(1, toNum(leverage, 1));
+
+  for (const r of historyRows) {
+    const ts = normalizeEpochMs(r.timestamp_utc);
+    if (ts && (firstTs === null || ts < firstTs)) firstTs = ts;
+
+    const eq = toNum(r.equity, 0);
+    const fees = Math.abs(toNum(r.fees_paid, 0));
+    const spread = Math.abs(toNum(r.spread_cost, 0));
+    const funding = toNum(r.funding_pnl, 0);
+    const turn = Math.max(0, toNum(r.turnover_pct, 0));
+
+    totalFees += fees;
+    totalSpread += spread;
+    totalFunding += funding;
+    turnoverSum += turn;
+
+    if (eq > 0 && turn > 0) {
+      const tradedNotional = eq * lev * (turn / 100);
+      frictionWeightedCost += fees + spread;
+      spreadWeightedCost += spread;
+      frictionWeightedNotional += tradedNotional;
+    }
+  }
+
+  const avgTurnoverPct = turnoverSum / historyRows.length;
+  const avgFrictionPct =
+    frictionWeightedNotional > 0
+      ? (frictionWeightedCost / frictionWeightedNotional) * 100
+      : 0;
+  const avgSpreadPct =
+    frictionWeightedNotional > 0
+      ? (spreadWeightedCost / frictionWeightedNotional) * 100
+      : 0;
+
+  return {
+    totalFees,
+    totalSpread,
+    totalFunding,
+    avgTurnoverPct,
+    avgFrictionPct,
+    avgSpreadPct,
+    firstTs,
+  };
+}
+
+export function computePortfolioLive(
+  portfolio,
+  okxMap,
+  fallbackInitial = DEFAULT_PAPER_BASE_EUR,
+  histStats = null
+) {
+  const safeFallback = fallbackInitial > 0 ? fallbackInitial : DEFAULT_PAPER_BASE_EUR;
+
+  if (!portfolio) {
+    return {
+      initialCapital: safeFallback,
+      walletBalance: safeFallback,
+      lastEquity: safeFallback,
+      liveEquity: safeFallback,
+      navIndex: 100,
+      mtmDeltaPct: 0,
+      hasLiveMtm: false,
+      cumPnlPct: 0,
+      maxDdPct: 0,
+      totalFees: histStats?.totalFees || 0,
+      totalSpread: histStats?.totalSpread || 0,
+      totalFunding: histStats?.totalFunding || 0,
       costPct: 0,
       fitness: 0,
+      grossNotional: 0,
+      longWeightPct: 0,
+      shortWeightPct: 0,
       positionsList: [],
     };
   }
 
-  const initialCapital = toNum(portfolio.initial_capital, fallbackInitial) || fallbackInitial;
+  const rawInitial = toNum(portfolio.initial_capital, 0);
+  const initialCapital = rawInitial > 0 ? rawInitial : safeFallback;
   const walletBalance = toNum(portfolio.wallet_balance, initialCapital);
   const lastEquity = toNum(portfolio.last_equity, walletBalance);
   const maxDdPct = Math.abs(toNum(portfolio.max_dd_pct, 0));
-  const totalFees = Math.abs(toNum(portfolio.total_fees_eur, 0));
-  const totalSpread = Math.abs(toNum(portfolio.total_spread_eur, 0));
-  const totalFunding = toNum(portfolio.total_funding_eur, 0);
+
+  const totalFees =
+    portfolio.total_fees_eur !== undefined && portfolio.total_fees_eur !== null
+      ? Math.abs(toNum(portfolio.total_fees_eur, 0))
+      : Math.abs(toNum(histStats?.totalFees, 0));
+
+  const totalSpread =
+    portfolio.total_spread_eur !== undefined && portfolio.total_spread_eur !== null
+      ? Math.abs(toNum(portfolio.total_spread_eur, 0))
+      : Math.abs(toNum(histStats?.totalSpread, 0));
+
+  const totalFunding =
+    portfolio.total_funding_eur !== undefined && portfolio.total_funding_eur !== null
+      ? toNum(portfolio.total_funding_eur, 0)
+      : toNum(histStats?.totalFunding, 0);
 
   const longsSet = new Set((portfolio.longs || []).map(normalizeCoinKey));
   const shortsSet = new Set((portfolio.shorts || []).map(normalizeCoinKey));
@@ -295,10 +380,13 @@ export function computePortfolioLive(portfolio, okxMap, fallbackInitial = 100) {
 
   let totalUpnl = 0;
   let matchedCount = 0;
-  const positionsList = Object.entries(rawPositions).map(([coinKey, pos]) => {
+  let grossNotional = 0;
+
+  const tempPositions = Object.entries(rawPositions).map(([coinKey, pos]) => {
     const coin = normalizeCoinKey(coinKey);
     const rawQty = toNum(pos?.qty, 0);
     const entryPx = toNum(pos?.entry_px, 0);
+
     let side = 'LONG';
     if (shortsSet.has(coin)) side = 'SHORT';
     else if (longsSet.has(coin)) side = 'LONG';
@@ -306,7 +394,12 @@ export function computePortfolioLive(portfolio, okxMap, fallbackInitial = 100) {
 
     const absQty = Math.abs(rawQty);
     const notional = absQty * entryPx;
-    const livePx = okxMap[coin] || (coin.startsWith('1000') ? okxMap[coin.slice(4)] : okxMap[`1000${coin}`]) || null;
+    grossNotional += notional;
+
+    const livePx =
+      okxMap[coin] ||
+      (coin.startsWith('1000') ? okxMap[coin.slice(4)] : okxMap[`1000${coin}`]) ||
+      null;
 
     let movePct = null;
     let uPnl = null;
@@ -330,17 +423,50 @@ export function computePortfolioLive(portfolio, okxMap, fallbackInitial = 100) {
     };
   });
 
-  positionsList.sort((a, b) => {
-    if (a.side !== b.side) return a.side === 'LONG' ? -1 : 1;
-    return b.notional - a.notional;
+  const posCount = tempPositions.length;
+  const refEquityForWeight = lastEquity > 0 ? lastEquity : initialCapital;
+
+  let longWeightPct = 0;
+  let shortWeightPct = 0;
+
+  const positionsList = tempPositions.map((p) => {
+    const dir = p.side === 'LONG' ? 1 : -1;
+    const allocShare =
+      grossNotional > 0 ? p.notional / grossNotional : posCount > 0 ? 1 / posCount : 0;
+    const absWeightPct =
+      refEquityForWeight > 0 && p.notional > 0
+        ? (p.notional / refEquityForWeight) * 100
+        : allocShare * 100;
+    const signedWeightPct = absWeightPct * dir;
+
+    if (p.side === 'LONG') longWeightPct += absWeightPct;
+    else shortWeightPct += absWeightPct;
+
+    const navImpactPct =
+      p.uPnl !== null && refEquityForWeight > 0 ? (p.uPnl / refEquityForWeight) * 100 : null;
+
+    return {
+      ...p,
+      allocShare,
+      absWeightPct,
+      signedWeightPct,
+      navImpactPct,
+    };
   });
 
-  const hasLiveMtm = positionsList.length > 0 && matchedCount === positionsList.length;
+  positionsList.sort((a, b) => {
+    if (a.side !== b.side) return a.side === 'LONG' ? -1 : 1;
+    return b.absWeightPct - a.absWeightPct;
+  });
+
+  const hasLiveMtm = posCount > 0 && matchedCount === posCount;
   const liveEquity = hasLiveMtm ? walletBalance + totalUpnl : lastEquity;
-  const mtmDelta = hasLiveMtm ? liveEquity - lastEquity : 0;
+  const mtmDeltaPct =
+    hasLiveMtm && initialCapital > 0 ? ((liveEquity - lastEquity) / initialCapital) * 100 : 0;
 
   const refEquity = hasLiveMtm ? liveEquity : lastEquity;
-  const cumPnlPct = initialCapital > 0 ? ((refEquity - initialCapital) / initialCapital) * 100 : 0;
+  const navIndex = initialCapital > 0 ? (refEquity / initialCapital) * 100 : 100;
+  const cumPnlPct = navIndex - 100;
   const costPct = initialCapital > 0 ? ((totalFees + totalSpread) / initialCapital) * 100 : 0;
   const fitness = cumPnlPct - 1.5 * maxDdPct - 0.5 * costPct;
 
@@ -349,7 +475,8 @@ export function computePortfolioLive(portfolio, okxMap, fallbackInitial = 100) {
     walletBalance,
     lastEquity,
     liveEquity,
-    mtmDelta,
+    navIndex,
+    mtmDeltaPct,
     hasLiveMtm,
     cumPnlPct,
     maxDdPct,
@@ -358,79 +485,61 @@ export function computePortfolioLive(portfolio, okxMap, fallbackInitial = 100) {
     totalFunding,
     costPct,
     fitness,
+    grossNotional,
+    longWeightPct,
+    shortWeightPct,
     positionsList,
   };
 }
 
-export function computeHistoryStats(historyRows, leverage = 1) {
-  if (!Array.isArray(historyRows) || historyRows.length === 0) {
-    return {
-      totalFees: 0,
-      totalSpread: 0,
-      totalFunding: 0,
-      avgTurnoverPct: 0,
-      avgFrictionPct: 0,
-    };
+export function computeBtcComparison(startTs, okxBtcCandles, okxBtcLivePx) {
+  if (!startTs || !Array.isArray(okxBtcCandles) || okxBtcCandles.length === 0) {
+    return null;
   }
 
-  let totalFees = 0;
-  let totalSpread = 0;
-  let totalFunding = 0;
-  let turnoverSum = 0;
-  let frictionWeightedCost = 0;
-  let frictionWeightedNotional = 0;
-  const lev = Math.max(1, toNum(leverage, 1));
-
-  for (const r of historyRows) {
-    const eq = toNum(r.equity, 0);
-    const fees = Math.abs(toNum(r.fees_paid, 0));
-    const spread = Math.abs(toNum(r.spread_cost, 0));
-    const funding = toNum(r.funding_pnl, 0);
-    const turn = Math.max(0, toNum(r.turnover_pct, 0));
-
-    totalFees += fees;
-    totalSpread += spread;
-    totalFunding += funding;
-    turnoverSum += turn;
-
-    if (eq > 0 && turn > 0) {
-      const tradedNotional = eq * lev * (turn / 100);
-      frictionWeightedCost += fees + spread;
-      frictionWeightedNotional += tradedNotional;
+  let baseCandle = okxBtcCandles[0];
+  for (const c of okxBtcCandles) {
+    if (c.ts <= startTs) {
+      baseCandle = c;
+    } else {
+      break;
     }
   }
 
-  const avgTurnoverPct = turnoverSum / historyRows.length;
-  const avgFrictionPct =
-    frictionWeightedNotional > 0
-      ? (frictionWeightedCost / frictionWeightedNotional) * 100
-      : 0;
+  const startPx = toNum(baseCandle.open || baseCandle.close, 0);
+  const currentPx = toNum(okxBtcLivePx, 0) || toNum(okxBtcCandles[okxBtcCandles.length - 1]?.close, 0);
+
+  if (startPx <= 0 || currentPx <= 0) return null;
+
+  const btcReturnPct = ((currentPx - startPx) / startPx) * 100;
+  const btcNav = 100 * (1 + btcReturnPct / 100);
 
   return {
-    totalFees,
-    totalSpread,
-    totalFunding,
-    avgTurnoverPct,
-    avgFrictionPct,
+    startPx,
+    currentPx,
+    btcReturnPct,
+    btcNav,
+    startTs,
   };
 }
 
-function normalizeHistorySeries(rows, initialCapitalFallback = 100) {
+function normalizeHistorySeries(rows, initialCapitalFallback = DEFAULT_PAPER_BASE_EUR) {
   if (!Array.isArray(rows) || rows.length === 0) return [];
+  const safeInit = initialCapitalFallback > 0 ? initialCapitalFallback : DEFAULT_PAPER_BASE_EUR;
   const points = [];
   let peak = 0;
 
   for (const r of rows) {
     const ts = normalizeEpochMs(r.timestamp_utc);
     if (!ts) continue;
-    const equity = toNum(r.equity, initialCapitalFallback);
+    const equity = toNum(r.equity, safeInit);
     if (equity > peak) peak = equity;
+
+    const nav = (equity / safeInit) * 100;
     const retPct =
       r.cum_pnl_pct !== undefined && r.cum_pnl_pct !== ''
-        ? toNum(r.cum_pnl_pct, 0)
-        : initialCapitalFallback > 0
-          ? ((equity - initialCapitalFallback) / initialCapitalFallback) * 100
-          : 0;
+        ? toNum(r.cum_pnl_pct, nav - 100)
+        : nav - 100;
     const ddPct =
       r.max_dd_pct !== undefined && r.max_dd_pct !== ''
         ? -Math.abs(toNum(r.max_dd_pct, 0))
@@ -442,6 +551,7 @@ function normalizeHistorySeries(rows, initialCapitalFallback = 100) {
       ts,
       iso: r.timestamp_utc,
       equity,
+      nav,
       retPct,
       ddPct,
       turnover: toNum(r.turnover_pct, 0),
@@ -501,8 +611,8 @@ export async function loadAllQuantData() {
     okxTickersRes.status === 'fulfilled' ? okxTickersRes.value : { ok: false, map: {} };
   const okxBtcCandles =
     okxBtcRes.status === 'fulfilled' ? okxBtcRes.value : [];
+  const okxBtcLivePx = okxTickers.map?.BTC || null;
 
-  // Map Arena history by entity_id
   const arenaHistoryByEntity = {};
   for (const row of arenaHistory) {
     const eid = row.entity_id;
@@ -511,27 +621,27 @@ export async function loadAllQuantData() {
     arenaHistoryByEntity[eid].push(row);
   }
 
-  // Latest regime_allocation log entry (for species_rationale & species_fit)
   const regimeEvents = arenaLog
     .filter((e) => e.event === 'regime_allocation')
     .sort((a, b) => (normalizeEpochMs(b.timestamp_utc) || 0) - (normalizeEpochMs(a.timestamp_utc) || 0));
   const latestRegimeLog = regimeEvents[0] || null;
 
-  // Build enriched Arena species list
   const rawWeights = arenaState?.last_apex_weights || {};
   const maxRawWeight = Math.max(0, ...Object.values(rawWeights).map((w) => toNum(w, 0)));
   const weightScale = maxRawWeight > 0 && maxRawWeight <= 1.0001 ? 100 : 1;
 
-  const arenaInitial = toNum(arenaState?.initial_capital, 100);
+  const arenaInitial = toNum(arenaState?.initial_capital, 0) || DEFAULT_PAPER_BASE_EUR;
+
   const speciesEnriched = (arenaState?.species || []).map((sp) => {
-    const metrics = computePortfolioLive(sp.portfolio, okxTickers.map, arenaInitial);
     const histRows = arenaHistoryByEntity[sp.id] || [];
     const histStats = computeHistoryStats(histRows, 1);
+    const metrics = computePortfolioLive(sp.portfolio, okxTickers.map, arenaInitial, histStats);
     const apexWeightPct = toNum(rawWeights[sp.id], 0) * weightScale;
 
     return {
       ...sp,
       metrics,
+      histStats,
       avgTurnoverPct: histStats.avgTurnoverPct,
       apexWeightPct,
       isKing: arenaState?.crowned_king === sp.id || arenaState?.crowned_king === sp.name,
@@ -543,37 +653,39 @@ export async function loadAllQuantData() {
   speciesEnriched.sort((a, b) => b.metrics.fitness - a.metrics.fitness);
   const arenaLeader = speciesEnriched[0] || null;
 
-  const apexMetrics = computePortfolioLive(arenaState?.apex_meta, okxTickers.map, arenaInitial);
-  const apexHistStats = computeHistoryStats(arenaHistoryByEntity.apex_meta || [], 1);
+  const apexHistRows = arenaHistoryByEntity.apex_meta || [];
+  const apexHistStats = computeHistoryStats(apexHistRows, 1);
+  const apexMetrics = computePortfolioLive(arenaState?.apex_meta, okxTickers.map, arenaInitial, apexHistStats);
 
+  const botALev = toNum(botAState?.leverage, 1) || 1;
+  const botAHistStats = computeHistoryStats(botAHistory, botALev);
   const botAMetrics = computePortfolioLive(
     botAState,
     okxTickers.map,
-    toNum(botAState?.initial_capital, 100)
+    toNum(botAState?.initial_capital, 0) || DEFAULT_PAPER_BASE_EUR,
+    botAHistStats
   );
-  const botAHistStats = computeHistoryStats(botAHistory, toNum(botAState?.leverage, 1));
 
+  const botBLev = toNum(botBState?.leverage, 1) || 1;
+  const botBHistStats = computeHistoryStats(botBHistory, botBLev);
   const botBMetrics = computePortfolioLive(
     botBState,
     okxTickers.map,
-    toNum(botBState?.initial_capital, 100)
+    toNum(botBState?.initial_capital, 0) || DEFAULT_PAPER_BASE_EUR,
+    botBHistStats
   );
-  const botBHistStats = computeHistoryStats(botBHistory, toNum(botBState?.leverage, 1));
 
-  // Chart Series
   const botASeries = normalizeHistorySeries(botAHistory, botAMetrics.initialCapital);
   const botBSeries = normalizeHistorySeries(botBHistory, botBMetrics.initialCapital);
-  const apexSeries = normalizeHistorySeries(arenaHistoryByEntity.apex_meta || [], arenaInitial);
+  const apexSeries = normalizeHistorySeries(apexHistRows, apexMetrics.initialCapital);
   const leaderSeries = arenaLeader
-    ? normalizeHistorySeries(arenaHistoryByEntity[arenaLeader.id] || [], arenaInitial)
+    ? normalizeHistorySeries(arenaHistoryByEntity[arenaLeader.id] || [], arenaLeader.metrics.initialCapital)
     : [];
 
-  // Normalize BTC Benchmark to earliest rebalance timestamp
   const allStartTs = [botASeries[0]?.ts, botBSeries[0]?.ts, apexSeries[0]?.ts].filter(Boolean);
   const minTs = allStartTs.length > 0 ? Math.min(...allStartTs) : null;
   let btcSeries = [];
   if (minTs && okxBtcCandles.length > 0) {
-    const baseCap = botAMetrics.initialCapital || arenaInitial || 100;
     const filtered = okxBtcCandles.filter((c) => c.ts >= minTs - 86400000);
     if (filtered.length > 0) {
       const basePx = filtered[0].close;
@@ -581,12 +693,14 @@ export async function loadAllQuantData() {
       btcSeries = filtered.map((c) => {
         if (c.close > peakPx) peakPx = c.close;
         const retPct = ((c.close - basePx) / basePx) * 100;
-        const equity = baseCap * (1 + retPct / 100);
+        const nav = 100 * (1 + retPct / 100);
+        const equity = DEFAULT_PAPER_BASE_EUR * (nav / 100);
         const ddPct = ((c.close - peakPx) / peakPx) * 100;
         return {
           ts: c.ts,
           iso: new Date(c.ts).toISOString(),
           equity,
+          nav,
           retPct,
           ddPct,
           turnover: 0,
@@ -595,7 +709,6 @@ export async function loadAllQuantData() {
     }
   }
 
-  // Unified Intelligence Feed (reverse chronological)
   const feed = [];
   for (const d of botBDecisions) {
     const ts = normalizeEpochMs(d.timestamp_utc) || 0;
@@ -663,7 +776,6 @@ export async function loadAllQuantData() {
 
   feed.sort((a, b) => b.ts - a.ts);
 
-  // Combined Telemetry
   const lastRebalCandidates = [
     normalizeEpochMs(botAState?.last_rebalance_ts),
     normalizeEpochMs(botBState?.last_rebalance_ts),
@@ -682,15 +794,30 @@ export async function loadAllQuantData() {
     return vals.reduce((s, v) => s + v, 0) / vals.length;
   })();
 
+  const combinedFundingPct = (() => {
+    const totalInit =
+      botAMetrics.initialCapital + botBMetrics.initialCapital + apexMetrics.initialCapital;
+    const totalFund =
+      botAMetrics.totalFunding + botBMetrics.totalFunding + apexMetrics.totalFunding;
+    return totalInit > 0 ? (totalFund / totalInit) * 100 : 0;
+  })();
+
   const latestBotBDecision = botBDecisions.length > 0 ? botBDecisions[botBDecisions.length - 1] : null;
+  const referencePaperBase = botAMetrics.initialCapital || arenaInitial || DEFAULT_PAPER_BASE_EUR;
+  const referenceLeverage = toNum(botAState?.leverage, 1) || 1;
 
   return {
     fetchedAt: Date.now(),
     errors,
     okxLive: okxTickers.ok,
+    okxBtcCandles,
+    okxBtcLivePx,
+    referencePaperBase,
+    referenceLeverage,
     latestRebalTs,
     totalAiSpendUsd,
     avgRealFrictionPct,
+    combinedFundingPct,
     botA: {
       state: botAState,
       history: botAHistory,

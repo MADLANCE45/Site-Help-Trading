@@ -1,12 +1,13 @@
 import React, { useState, useMemo, useRef } from 'react';
-import { fmtEur, fmtPct, fmtUtcShort } from '../../utils/quantData';
+import { fmtEur, fmtNav, fmtPct, fmtUtcShort } from '../../utils/quantData';
 
 const CHART_COPY = {
   en: {
-    title: 'Performance & Drawdown',
-    equity: 'Equity (€)',
+    title: 'Verifiable Paper Track Record',
+    nav: 'NAV (Base 100)',
     ret: 'Return (%)',
     dd: 'Drawdown (%)',
+    simCap: 'Simulated Capital (€)',
     empty: 'No active series or historical data available yet.',
     cycleTurnover: 'Cycle turnover',
     series: {
@@ -18,10 +19,11 @@ const CHART_COPY = {
     },
   },
   it: {
-    title: 'Performance e Drawdown',
-    equity: 'Equity (€)',
+    title: 'Track Record Paper Verificabile',
+    nav: 'NAV (Base 100)',
     ret: 'Rendimento (%)',
     dd: 'Drawdown (%)',
+    simCap: 'Capitale Simulato (€)',
     empty: 'Nessuna serie attiva o dati storici non ancora disponibili.',
     cycleTurnover: 'Turnover ciclo',
     series: {
@@ -42,9 +44,9 @@ const SERIES_COLORS = [
   { key: 'btc', color: '#64748B', dashed: true },
 ];
 
-export const QuantChart = ({ chartSeries, leaderName, lang = 'en' }) => {
+export const QuantChart = ({ chartSeries, leaderName, simCapital = 5000, lang = 'en' }) => {
   const t = CHART_COPY[lang] || CHART_COPY.en;
-  const [mode, setMode] = useState('retPct');
+  const [mode, setMode] = useState('nav'); // 'nav' | 'retPct' | 'ddPct' | 'simCap'
   const [enabled, setEnabled] = useState({
     botA: true,
     botB: true,
@@ -55,13 +57,22 @@ export const QuantChart = ({ chartSeries, leaderName, lang = 'en' }) => {
   const [hoverX, setHoverX] = useState(null);
   const svgRef = useRef(null);
 
+  const safeSimCap = Number.isFinite(simCapital) && simCapital > 0 ? simCapital : 5000;
+
   const toggleSeries = (key) => {
     setEnabled((prev) => ({ ...prev, [key]: !prev[key] }));
   };
 
+  const getPointValue = (pt) => {
+    if (mode === 'nav') return pt.nav;
+    if (mode === 'retPct') return pt.retPct;
+    if (mode === 'ddPct') return pt.ddPct;
+    return safeSimCap * (pt.nav / 100);
+  };
+
   const width = 940;
   const height = 300;
-  const pad = { top: 20, right: 20, bottom: 32, left: 68 };
+  const pad = { top: 20, right: 20, bottom: 32, left: 76 };
   const innerW = width - pad.left - pad.right;
   const innerH = height - pad.top - pad.bottom;
 
@@ -82,7 +93,7 @@ export const QuantChart = ({ chartSeries, leaderName, lang = 'en' }) => {
       for (const p of s.points) pts.push(p);
     }
     if (pts.length === 0) {
-      return { minTs: 0, maxTs: 1, minVal: -1, maxVal: 1, hasData: false };
+      return { minTs: 0, maxTs: 1, minVal: 98, maxVal: 102, hasData: false };
     }
 
     let mnTs = Infinity;
@@ -93,7 +104,7 @@ export const QuantChart = ({ chartSeries, leaderName, lang = 'en' }) => {
     for (const p of pts) {
       if (p.ts < mnTs) mnTs = p.ts;
       if (p.ts > mxTs) mxTs = p.ts;
-      const v = p[mode];
+      const v = getPointValue(p);
       if (v < mnV) mnV = v;
       if (v > mxV) mxV = v;
     }
@@ -107,7 +118,12 @@ export const QuantChart = ({ chartSeries, leaderName, lang = 'en' }) => {
       mxV = Math.max(0, mxV);
       if (mnV === mxV) mnV = mxV - 2;
     } else if (mnV === mxV) {
-      const span = mode === 'equity' ? Math.max(5, Math.abs(mnV) * 0.05) : 2;
+      const span =
+        mode === 'simCap'
+          ? Math.max(50, safeSimCap * 0.03)
+          : mode === 'nav'
+            ? 2
+            : 2;
       mnV -= span;
       mxV += span;
     } else {
@@ -117,7 +133,7 @@ export const QuantChart = ({ chartSeries, leaderName, lang = 'en' }) => {
     }
 
     return { minTs: mnTs, maxTs: mxTs, minVal: mnV, maxVal: mxV, hasData: true };
-  }, [activeSeriesList, enabled, mode]);
+  }, [activeSeriesList, enabled, mode, safeSimCap]);
 
   const scaleX = (ts) => pad.left + ((ts - minTs) / (maxTs - minTs)) * innerW;
   const scaleY = (v) => pad.top + innerH - ((v - minVal) / (maxVal - minVal)) * innerH;
@@ -167,13 +183,14 @@ export const QuantChart = ({ chartSeries, leaderName, lang = 'en' }) => {
         bestTs = nearest.ts;
         if (s.key !== 'btc') bestTurnover = nearest.turnover;
       }
+      const val = getPointValue(nearest);
       rows.push({
         key: s.key,
         label: s.label,
         color: s.color,
-        value: nearest[mode],
+        value: val,
         x: scaleX(nearest.ts),
-        y: scaleY(nearest[mode]),
+        y: scaleY(val),
       });
     }
 
@@ -184,7 +201,7 @@ export const QuantChart = ({ chartSeries, leaderName, lang = 'en' }) => {
       x: Math.max(pad.left, Math.min(width - pad.right, hoverX)),
       rows,
     };
-  }, [hoverX, hasData, minTs, maxTs, activeSeriesList, enabled, mode]);
+  }, [hoverX, hasData, minTs, maxTs, activeSeriesList, enabled, mode, safeSimCap]);
 
   const handleMouseMove = (e) => {
     if (!svgRef.current || !hasData) return;
@@ -198,21 +215,25 @@ export const QuantChart = ({ chartSeries, leaderName, lang = 'en' }) => {
   };
 
   const formatAxisVal = (v) => {
-    if (mode === 'equity') return fmtEur(v);
+    if (mode === 'nav') return fmtNav(v);
+    if (mode === 'simCap') return fmtEur(v, false, 0);
     return fmtPct(v, mode === 'retPct', 1);
   };
 
   const formatTooltipVal = (v) => {
-    if (mode === 'equity') return fmtEur(v);
+    if (mode === 'nav') return fmtNav(v);
+    if (mode === 'simCap') return fmtEur(v, false, 2);
     return fmtPct(v, true, 2);
   };
 
-  const zeroLineY = mode !== 'equity' && minVal <= 0 && maxVal >= 0 ? scaleY(0) : null;
+  const baselineVal = mode === 'nav' ? 100 : mode === 'simCap' ? safeSimCap : 0;
+  const baselineY =
+    baselineVal >= minVal && baselineVal <= maxVal ? scaleY(baselineVal) : null;
 
   return (
     <section className="bg-[#131722] border border-[#222838] rounded-xl overflow-hidden">
       {/* Header & Controls */}
-      <div className="px-5 py-4 border-b border-[#222838] flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3">
+      <div className="px-5 py-4 border-b border-[#222838] flex flex-col xl:flex-row xl:items-center xl:justify-between gap-3">
         <div className="flex flex-wrap items-center gap-2">
           <h2 className="text-sm font-semibold text-slate-100 mr-2">{t.title}</h2>
           {activeSeriesList.map((s) => {
@@ -241,18 +262,19 @@ export const QuantChart = ({ chartSeries, leaderName, lang = 'en' }) => {
           })}
         </div>
 
-        {/* Mode Switcher */}
-        <div className="inline-flex p-0.5 rounded-lg bg-[#0D1017] border border-[#222838] self-start lg:self-auto">
+        {/* View Mode Switcher */}
+        <div className="inline-flex flex-wrap p-0.5 rounded-lg bg-[#0D1017] border border-[#222838] self-start xl:self-auto">
           {[
-            { id: 'equity', label: t.equity },
+            { id: 'nav', label: t.nav },
             { id: 'retPct', label: t.ret },
             { id: 'ddPct', label: t.dd },
+            { id: 'simCap', label: t.simCap },
           ].map((tab) => (
             <button
               key={tab.id}
               type="button"
               onClick={() => setMode(tab.id)}
-              className={`px-3 py-1 text-xs font-medium rounded-md transition-colors ${
+              className={`px-2.5 py-1 text-xs font-medium rounded-md transition-colors whitespace-nowrap ${
                 mode === tab.id
                   ? 'bg-[#1E2536] text-white'
                   : 'text-slate-400 hover:text-slate-200'
@@ -301,20 +323,20 @@ export const QuantChart = ({ chartSeries, leaderName, lang = 'en' }) => {
                     x={pad.left - 10}
                     y={tk.y + 3.5}
                     textAnchor="end"
-                    className="fill-slate-500 text-[11px] tabular-nums"
+                    className="fill-slate-500 font-mono text-[10px] tabular-nums"
                   >
                     {formatAxisVal(tk.val)}
                   </text>
                 </g>
               ))}
 
-              {/* Zero Baseline */}
-              {zeroLineY !== null && (
+              {/* Reference Baseline (100.00 / 0% / Simulated Capital) */}
+              {baselineY !== null && (
                 <line
                   x1={pad.left}
                   x2={width - pad.right}
-                  y1={zeroLineY}
-                  y2={zeroLineY}
+                  y1={baselineY}
+                  y2={baselineY}
                   stroke="#334155"
                   strokeWidth="1"
                   strokeDasharray="4 4"
@@ -328,19 +350,19 @@ export const QuantChart = ({ chartSeries, leaderName, lang = 'en' }) => {
                   x={tk.x}
                   y={height - 8}
                   textAnchor="middle"
-                  className="fill-slate-500 text-[11px] tabular-nums"
+                  className="fill-slate-500 font-mono text-[10px] tabular-nums"
                 >
                   {tk.label}
                 </text>
               ))}
 
-              {/* Lines & Single-Point Rings */}
+              {/* Series Lines & Single-Point Markers */}
               {activeSeriesList.map((s) => {
                 if (!enabled[s.key] || !s.available) return null;
                 if (s.points.length === 1) {
                   const pt = s.points[0];
                   const cx = scaleX(pt.ts);
-                  const cy = scaleY(pt[mode]);
+                  const cy = scaleY(getPointValue(pt));
                   return (
                     <g key={s.key}>
                       <circle cx={cx} cy={cy} r="7" fill={s.color} fillOpacity="0.18" />
@@ -352,7 +374,7 @@ export const QuantChart = ({ chartSeries, leaderName, lang = 'en' }) => {
                 const pathD = s.points
                   .map(
                     (p, idx) =>
-                      `${idx === 0 ? 'M' : 'L'} ${scaleX(p.ts).toFixed(2)} ${scaleY(p[mode]).toFixed(2)}`
+                      `${idx === 0 ? 'M' : 'L'} ${scaleX(p.ts).toFixed(2)} ${scaleY(getPointValue(p)).toFixed(2)}`
                   )
                   .join(' ');
 
@@ -408,16 +430,16 @@ export const QuantChart = ({ chartSeries, leaderName, lang = 'en' }) => {
               )}
             </svg>
 
-            {/* Tooltip */}
+            {/* Tabular Tooltip */}
             {hoverData && (
               <div
-                className="pointer-events-none absolute top-3 bg-[#0D1017]/95 border border-[#2E364A] rounded-lg px-3.5 py-2.5 text-xs tabular-nums shadow-xl z-20 min-w-[225px]"
+                className="pointer-events-none absolute top-3 bg-[#0D1017]/95 border border-[#2E364A] rounded-lg px-3.5 py-2.5 text-xs tabular-nums shadow-xl z-20 min-w-[235px]"
                 style={{
                   left: hoverData.x > width * 0.62 ? '16px' : undefined,
                   right: hoverData.x <= width * 0.62 ? '16px' : undefined,
                 }}
               >
-                <div className="text-slate-400 border-b border-[#222838] pb-1.5 mb-2 text-[11px]">
+                <div className="text-slate-400 border-b border-[#222838] pb-1.5 mb-2 font-mono text-[11px]">
                   {fmtUtcShort(hoverData.ts)}
                 </div>
                 <div className="space-y-1.5">
@@ -430,14 +452,14 @@ export const QuantChart = ({ chartSeries, leaderName, lang = 'en' }) => {
                         />
                         {r.label}
                       </span>
-                      <span className="text-slate-100 font-medium text-right">
+                      <span className="font-mono text-slate-100 font-medium text-right">
                         {formatTooltipVal(r.value)}
                       </span>
                     </div>
                   ))}
                 </div>
                 {hoverData.turnover !== null && (
-                  <div className="mt-2 pt-1.5 border-t border-[#222838] flex justify-between text-[11px] text-slate-400">
+                  <div className="mt-2 pt-1.5 border-t border-[#222838] flex justify-between font-mono text-[11px] text-slate-400">
                     <span>{t.cycleTurnover}</span>
                     <span>{fmtPct(hoverData.turnover, false, 1)}</span>
                   </div>
